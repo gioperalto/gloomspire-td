@@ -1,0 +1,11 @@
+# Separate Spawn working copy; track reviewed source under game/ instead.
+/game-3/
+# Local design brief and private platform/session state.
+/god-prompt.md
+.spawn/
+.agents/
+.env
+.env.*
+node_modules/
+.DS_Store
+*.log
