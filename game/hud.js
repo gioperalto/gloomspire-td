@@ -1,8 +1,22 @@
 import { fit, box, clearWidth } from "lib/boxes/fit";
 import { options } from "./orders.js";
 import { modes, panel as matchPanel, status, dock, hint } from "./duelHud.js";
-import { names, evolved, waves, rates, curses } from "./court.js";
-let pendingMode = "",preview=-1,locked=0;
+import { waves, rates, curses } from "./court.js";
+import * as profiles from "./progression.js";
+import { builders } from "./roster.js";
+import { packChoice } from "./duelist.js";
+let pendingMode = "", preview = -1, orbitId = 0, draft = [], confirming = false, owner;
+const seals = ["Court", "Lycan", "Stone", "Brood", "Mire", "Golem", "Lich", "Deep", "Mix"];
+function openOrbit(mode, p) {
+  pendingMode = mode;
+  preview = -1;
+  orbitId = profiles.selected(p)?.id ?? 0;
+  draft = profiles.customPicks(p) || [0, 0, 0, 0, 0, 0];
+}
+function progress(p) {
+  const xp = Math.floor(profiles.experience(p) * 100) / 100;
+  return (profiles.hasCrest(p) ? "◆ " : "") + "P" + profiles.prestige(p) + "   ·   Lv " + profiles.level(p) + "   ·   " + xp + " XP";
+}
 const ring="cdn/value.3d0a232127050a4c3a992dcdb5bbbe6596fe055d19af20ecfae95b789eefd575.png",atlas="cdn/value.7fe6ffbf09edb59890298d03c3b45d7fcd808b406e53e1f52f37e427369ed89a.png";
 const items = new Map();
 const gold = "#f0ca83",
@@ -82,11 +96,30 @@ export function hud(s, ui) {
     line(id, text, cx, y, w - 8, size * 1.6, size, css);
   }
   const bw = Math.min(187, (w - 42) * 0.5),
-    titleY = h * (low ? 0.16 : 0.195),
-    ts = Math.min(80, w * 0.117, h * 0.123);
+    titleY = Math.max(73, h * 0.21),
+    ts = Math.min(68, w * 0.091, h * 0.104);
   const duel = ui.duel, controls = { line, btn, w, h };
-  if (duel && duel.screen !== "play") {
-    op = matchPanel(duel, controls);
+  const p = ui.profile || {};
+  if (owner !== ui.owner) {
+    owner = ui.owner;
+    pendingMode = "";
+    confirming = false;
+  }
+  if (ui.connecting) {
+    op = matchPanel({ screen: "connecting", size: ui.connecting, courtName: builders[p.chosenClass]?.name }, controls);
+  } else if (duel && duel.screen !== "play") {
+    op = matchPanel({ ...duel, courtName: builders[p.chosenClass]?.name,
+      account: duel.screen === "result" ? progress(p) : "" }, controls);
+  } else if (!ui.started && confirming) {
+    const next = profiles.prestige(p) + 1;
+    line("ascend", "Prestige " + next + "  ·  " + ["", "Lich Necropolis", "Custom + Crest", "Eldritch Deep-Ones"][next] +
+      "\n\nReset to Level 1 and earn the Level 10, 20 and 30 classes again. Prestige rewards stay unlocked.",
+      cx, h / 2, Math.min(w - 14, 440), 264, compact ? 14 : 16, panel + "padding:12px 16px 78px;");
+    if (btn("cancelRank", "Cancel", cx - bw / 2 - 4, h / 2 + 86, bw)) confirming = false;
+    if (btn("confirmRank", "Confirm", cx + bw / 2 + 4, h / 2 + 86, bw, true)) {
+      confirming = false;
+      op = { action:"promote" };
+    }
   } else if(!ui.started && pendingMode){
     const wide=w>h*1.05, dim=Math.min(wide?w/2:w,wide?h*.96:h*.51,540),
       mx=wide?cx-dim*.49:cx, rx=wide?cx+dim*.49:cx,
@@ -99,31 +132,59 @@ export function hud(s, ui) {
     line('violet','',mx,cy,dim*1.9,dim*1.9,1,'background:radial-gradient(#5c3374, #2b1a45 30%, transparent 68%);');
     line('rule','',cx,h*.074,w*.9,1,1,'background:#aa7555;');
     line('orbitTitle',(w<420?'CLASS ORBIT':pendingMode.toUpperCase()+'   ◆   CLASS ORBIT'),cx+17,Math.max(24,h*.038),w-144,32,Math.min(16,w*.037),`color:${gold};letter-spacing:1.5px;`);
-    line('index','1/9',w-26,h*.038,46,32,13,`color:${gold};`);
+    line('index',(orbitId+1)+'/9',w-26,h*.038,46,32,13,`color:${gold};`);
     line('orbitBackFace','‹ Back',46,Math.max(25,h*.038),80,32,16,`z-index:13;background:#361932;border:1px solid #c38c60;border-radius:9px;color:${gold};`);
     if(line('orbitBack','',46,Math.max(25,h*.038),80,44,1,'z-index:14;',true))pendingMode='';
     line('circle','',mx,cy,side,side,1,`background:url('${ring}') center/100% 100%;`);
     for(let i=0;i<9;i++){
       const t=i*Math.PI*2/9,x=mx+radius*Math.sin(t),y=cy-radius*Math.cos(t),sz=Math.max(40,.145*dim);
-      if(line('seal'+i,'',x,y,sz,sz,1,'border-radius:50%;'+(i?'':'box-shadow:0 0 16px #ffc25b80;')+hot,true)){
-        preview=-1;locked=i?time.now+1.25:0;
+      const available = profiles.unlocked(p, i);
+      const edge = i === orbitId ? "border:2px solid #ffcf82;box-shadow:0 0 16px #ffc25b80;" : "";
+      if (line("seal"+i, seals[i], x, y, sz, sz, Math.min(14, sz*.22),
+        "border-radius:50%;background:#24152d;text-shadow:0 1px 3px #000;color:" +
+        (available ? gold : "#b8a9b7") + ";" + edge + hot, true)) {
+        preview = -1;
+        orbitId = i;
       }
     }
-    const focus=preview<0?11:preview, fh=dim*.36;
-    line('focus','',mx,cy,fh*320/220,fh,1,image(focus)+'animation:floatCourt 3s ease-in-out infinite alternate;@keyframes floatCourt{from{transform:translateY(-3px)}to{transform:translateY(3px)}}');
-    if(locked>time.now)line('locked','Class locked',mx,cy,dim*.5,39,15,panel+type);
-    const row=(n)=>base+unit*n;
-    line('className','Vampire Court',rx,row(39),panelW,unit*75,Math.min(panelW*.086,unit*55),type);
-    line('bonus','',rx,row(148),panelW*.96,unit*119,1,'background:#371328;border:1px solid #ac5262;border-radius:9px;');
-    line('life','♦   PASSIVE   /   LIFESTEAL',rx,row(126),panelW,unit*48,Math.min(17,panelW*.039,unit*25),'color:#ff91aa;letter-spacing:1px;');
-    line('heal','Heal for 15% of damage dealt.',rx,row(171),panelW,unit*50,Math.min(panelW*.052,unit*32),type);
-    for(let i=0;i<6;i++){
-      const x=rx+panelW*.323*(i%3-1),y=row(278+129*Math.floor(i/3)),uh=Math.min(unit*104,panelW*.207);
-      if(line('summon'+i,'',x,y,uh*320/220,uh,1,image(i)+(preview===i?'border-bottom:2px solid #ffba73;':'')+hot,true)){preview=preview===i?-1:i;locked=0}
-      line('caption'+i,['Thrall','Stalker','Duelist','Acolyte','Baron','Patriarch'][i],x,y+unit*71,panelW*.32,unit*40,Math.min(19,unit*26,panelW*.047),type+(preview===i?'color:#ffc06e;':''));
+    const court = builders[orbitId], custom = orbitId === 8;
+    const canStart = profiles.validBuild(p, orbitId, draft);
+    const fh = dim * .36, row = n => base + unit * n;
+    if (orbitId === 0) {
+      line("focus", "", mx, cy, fh*320/220, fh, 1, image(preview < 0 ? 11 : preview) + "animation:floatCourt 3s ease-in-out infinite alternate;@keyframes floatCourt{from{transform:translateY(-3px)}to{transform:translateY(3px)}}");
+    } else {
+      const source = custom ? builders[draft[Math.max(0, preview)]] : court;
+      const detail = preview < 0 ? (canStart ? progress(p) : "Unlock at\n" + profiles.requirement(orbitId))
+        : source.names[preview] + "\n↓\n" + source.evolved[preview];
+      line("detail", detail, mx, cy, dim*.49, dim*.31, Math.min(15,dim*.038), panel + type + "color:" + gold + ";");
     }
-    if(line('orbitConfirm','Choose Vampire Court   ›',rx,row(549),panelW*.96,Math.max(44,unit*89),Math.min(panelW*.062,unit*38),type+'z-index:12;background:linear-gradient(#b82a42,#650f21);border:2px solid #edb269;border-radius:9px;box-shadow:inset 0 0 0 3px #581827,0 4px 8px #08030a;text-shadow:0 2px 3px #310710;'+hot,true)){
-      op={action:pendingMode};pendingMode='';
+    line("className", court.name, rx, row(39), panelW, unit*75, Math.min(panelW*.078,unit*55), type);
+    line("bonus", "", rx, row(148), panelW*.96, unit*119, 1, "background:#371328;border:1px solid #ac5262;border-radius:9px;");
+    line("life", custom ? "Tap a tier to cycle factions" : court.passive, rx, row(114), panelW*.91, unit*44, Math.min(17,panelW*.046,unit*26), type+"color:#ff91aa;");
+    line("heal", court.description, rx, row(165), panelW*.89, unit*76, Math.min(15,panelW*.035,unit*23), sans);
+    for (let i = 0; i < 6; i++) {
+      const x = rx+panelW*.323*(i%3-1), y = row((orbitId ? 288 : 278)+129*Math.floor(i/3));
+      const uh = Math.min(unit*104,panelW*.207), source = custom ? builders[draft[i]] : court;
+      const caption = orbitId ? "T"+(i+1)+"  "+source.names[i]+"\n"+
+        (custom ? seals[draft[i]]+" · " : "") + source.costs[i]+" E" : "";
+      // Fit the atlas cell independently of the wider summon target.
+      if (!orbitId) line("thumb"+i, "", x, y, uh*320/220, uh, 1, image(i));
+      const style = (orbitId ? panel : "") + (preview === i ? "border-bottom:2px solid #ffba73;" : "") + hot;
+      if (line("summon"+i, caption, x, y, panelW*.306, Math.max(36, orbitId ? unit*119 : uh), Math.min(15,panelW*.032,unit*22), style, true)) {
+        if (custom && canStart) {
+          do { draft[i] = (draft[i]+1)%8; } while (!profiles.unlocked(p,draft[i]));
+        }
+        preview = preview === i && !custom ? -1 : i;
+      }
+      if (!orbitId) line("caption"+i,
+        ["Thrall","Stalker","Duelist","Acolyte","Baron","Patriarch"][i], x, y+unit*71, panelW*.32, unit*40,
+        Math.min(18,unit*25,panelW*.041), type + "color:"+gold+";");
+    }
+    const label = canStart ? "Choose " + court.name + "   ›" : "Locked · " + profiles.requirement(orbitId);
+    if (line("orbitConfirm", label, rx, row(549), panelW*.96, Math.max(44,unit*89),Math.min(panelW*.059,unit*38),
+      type+"z-index:12;border:2px solid #edb269;border-radius:9px;" + (canStart ? "background:linear-gradient(#b82a42,#650f21);" : "background:#332636;") + hot,true) && canStart) {
+      op = {action:pendingMode, arg:packChoice(orbitId,draft)};
+      pendingMode = "";
     }
   }else if(!ui.started){
 
@@ -138,39 +199,41 @@ export function hud(s, ui) {
     line('genre','TOWER  ◆  DEFENSE',mid,ty+sz*.75,span,24,Math.max(10,sz*.21),type+stamp);
     let width=Math.min(238,(span-42)/2),y=wide?h*.72:h*.868;
     const chosen = modes(controls, mid, y, width);
-    if (chosen) { pendingMode = chosen; preview = -1; locked = 0; }
+    if (chosen) openOrbit(chosen, p);
+    const rankUp = profiles.level(p) === 40 && profiles.prestige(p) < 3;
+    if (line("account", (rankUp ? "Prestige  ›   " : "") + progress(p), mid, Math.max(23, h*.06),
+      Math.min(286,span-12), 38, 13, panel + "color:" + gold + ";", true) && rankUp) confirming = true;
     for(let i=0;i<2;i++){
       let id=i?'reflex':'solo';
-      if(line('home'+id,i?'Reflex   ›':'Solo   ›',mid+(i-.5)*(width+12),y,width,Math.min(65,Math.max(45,h*.083)),Math.min(20,width*.106),`background:linear-gradient(${i?'#32374b,#131421 72%,#1c1b2a':'#bd253b,#791022 78%,#981e2d'});border:2px solid ${i?'#75665d':'#c68351'};border-radius:10px;box-shadow:inset 0 0 0 2px #1409159c,inset 0 0 0 3px #ffd79252,0 4px 0 #090610,0 7px 15px #0009;text-shadow:0 2px 3px #160915;font-weight:800;&:active{transform:translateY(2px);filter:brightness(1.25)}`,true)){pendingMode=id;preview=-1;locked=0;}
+      if(line('home'+id,i?'Reflex   ›':'Solo   ›',mid+(i-.5)*(width+12),y,width,Math.min(65,Math.max(45,h*.083)),Math.min(20,width*.106),`background:linear-gradient(${i?'#32374b,#131421 72%,#1c1b2a':'#bd253b,#791022 78%,#981e2d'});border:2px solid ${i?'#75665d':'#c68351'};border-radius:10px;box-shadow:inset 0 0 0 2px #1409159c,inset 0 0 0 3px #ffd79252,0 4px 0 #090610,0 7px 15px #0009;text-shadow:0 2px 3px #160915;font-weight:800;&:active{transform:translateY(2px);filter:brightness(1.25)}`,true))openOrbit(id,p);
     }
     line('explain','Solo sends curses to a rival.\nReflex sends them back at you.',mid,wide?h*.89:h*.954,span-30,42,Math.min(15,Math.max(11,span*.025)),`text-align:center;text-shadow:0 2px 4px black;`);
   } else if (s.phase === 'lost') {
 
-    const lost = s.phase === "lost";
+    const gap = ts * 0.8 + 18;
     label(
       "kicker",
-      lost
-        ? "WAVE  " + s.wave + "    /    " + s.kills + "  SLAIN"
-        : "◆    V A M P I R E    C O U R T    ◆",
-      titleY - ts * 0.75,
+      "WAVE  " + s.wave + "    /    " + s.kills + "  SLAIN",
+      titleY - gap,
       compact ? 11 : 14,
       `color:${gold};text-shadow:0 2px 4px #000;`,
     );
     label(
       "title",
-      lost ? "HEART FALLEN" : "GLOOMSPIRE",
+      "HEART FALLEN",
       titleY,
       ts,
-      `${type}letter-spacing:1px;text-shadow:0 3px 1px #52182d,0 5px 14px #000;`,
+      `${type}white-space:nowrap;letter-spacing:1px;text-shadow:0 3px 1px #52182d,0 5px 14px #000;`,
     );
     label(
       "sub",
-      lost ? "The sanctuary is silent." : "TOWER  ◆  DEFENSE",
-      titleY + ts * 0.74,
-      12,
-      `${type}letter-spacing:3px;color:${gold};text-shadow:0 2px 4px #000;`,
+      progress(p),
+      titleY + gap,
+      14,
+      `${type}color:${gold};text-shadow:0 2px 4px #000;`,
     );
     const y = h - (low ? 44 : 88);
+    if (btn("home", "Change class / Home", cx, y - 60, Math.min(240, w - 16))) op = { action:"quit" };
     if (btn("solo", "Solo   ›", cx - bw / 2 - 6, y, bw, true)) op = { action: "solo" };
     if (btn("reflex", "Reflex   ›", cx + bw / 2 + 6, y, bw)) op = { action: "reflex" };
     if (!low)
@@ -183,7 +246,7 @@ export function hud(s, ui) {
       );
   } else {
     const build = s.phase === "build",
-      tile = ui.tile,
+      tile = s.wave > 20 && !s.grid[ui.tile] ? -1 : ui.tile,
       drawer = ui.drawer;
     const wave = waves[Math.min(s.wave, 21) - 1],
       short = compact ? 12 : 15;
@@ -218,12 +281,14 @@ export function hud(s, ui) {
           ? "Curses enter your lane"
           : "Send 40 G to block a rival curse"
         : tile < 0
-          ? s.used
-            ? "Tap a tile to summon or evolve"
-            : "Tap a front tile, then summon a Duelist"
+          ? s.wave > 20
+            ? "No new towers · Waves start automatically"
+            : s.used
+              ? "Tap a tile to summon or evolve"
+              : "Tap a front tile · " + builders[s.builder].name
           : i < 0
             ? "Summon  ·  Row " + (1 + Math.floor(tile / 6))
-            : (s.up[i] ? evolved : names)[s.tier[i]];
+            : (s.up[i] ? s.evolved : s.names)[s.tier[i]];
       const rows = duel ? dock(s, tile, drawer) : options(s, tile, drawer),
         two = compact && rows.length === 6;
       const unit = Math.min(142, (w - 10) / (two ? 3 : rows.length)),
@@ -296,7 +361,7 @@ export function hud(s, ui) {
       op = null;
       line(
         "manual",
-        `VAMPIRE COURT\n\nStop the crusade before it reaches the Heart. Place melee at the banners and casters behind. Tap a unit to evolve or sell it. Ready starts the wave.\n\nEssence (E) buys troops and miners. Gold (G) buys supply and curses. Curses raise your income. In Reflex, you fight them too.\n\nHold through wave 20 to reach Overdrive.`,
+        `${builders[s.builder].name}\n\nStop the crusade before it reaches the Heart. Place melee at the banners and casters behind. Tap a unit to evolve or sell it. Ready starts waves 1–20 early.\n\nEssence (E) buys troops and miners. Gold (G) buys supply and curses. Curses raise your income. In Reflex, you fight them too.\n\nOverdrive (21+): No new towers. Waves start automatically after 5s.`,
         cx,
         h / 2,
         gw,

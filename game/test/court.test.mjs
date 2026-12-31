@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { create, act, tick } from "../court.js";
+import { create, act, tick, payout } from "../court.js";
 function advance(s, n) {
   for (let i = 0; i < n; i++) tick(s);
 }
@@ -74,20 +74,21 @@ test("automatic deployment and manual Ready use the same formation", () => {
   assert.equal(a.army.z[0], -2.5);
   assert.ok(a.count > 1);
 });
+function atBattle(wave) {
+  const s = create("reflex");
+  s.wave = wave - 1;
+  payout(s);
+  advance(s, s.left);
+  assert.equal(s.phase, "battle");
+  return s;
+}
 test("boss rotation, reflex stacking, endless scaling", () => {
   for (let w = 1; w <= 22; w++) {
-    const s = create("reflex");
-    s.wave = w;
-    act(s, "ready");
+    const s = atBattle(w);
     assert.ok(s.count > 0);
     assert.equal(!!s.army.boss[0], w <= 20 && w % 5 === 0);
   }
-  const a = create("reflex"),
-    b = create("reflex");
-  a.wave = 21;
-  b.wave = 22;
-  act(a, "ready");
-  act(b, "ready");
+  const a = atBattle(21), b = atBattle(22);
   assert.ok(Math.abs(b.army.hp[0] / a.army.hp[0] - 1.2) < 0.001);
   const s = create("reflex");
   advance(s, 320);
@@ -184,7 +185,14 @@ test("both campaigns can reach Overdrive using normal purchases", () => {
       [3, 39],
     ];
     while (s.wave <= 21 && s.phase === "build") {
-      for (let f = 0; f < 390; f++) tick(s);
+      if (s.wave === 21) {
+        assert.equal(s.left, 100);
+        advance(s, 100);
+        assert.equal(s.phase, "battle");
+        settle(s);
+        break;
+      }
+      advance(s, 390);
       if (s.wave === 6) act(s, "hire");
       if (s.used >= s.cap - 10) act(s, "expand");
       if (mode === "solo") while (act(s, "curse", 0)) {}
@@ -298,11 +306,6 @@ test("malformed tile and transaction inputs do not mutate the treasury", () => {
   assert.deepEqual(s, snapshot);
 });
 test("overdrive does not plateau after wave 140", () => {
-  const s = create("reflex");
-  s.wave = 140;
-  act(s, "ready");
-  const t = create("reflex");
-  t.wave = 141;
-  act(t, "ready");
+  const s = atBattle(140), t = atBattle(141);
   assert.ok(Math.abs(t.army.power[0] / s.army.power[0] - 1.2) < 0.0001);
 });

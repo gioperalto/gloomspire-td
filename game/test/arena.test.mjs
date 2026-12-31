@@ -1,3 +1,6 @@
+import * as profiles from "../progression.js";
+import * as accrual from "../accrual.js";
+import { packChoice, readChoice } from "../duelist.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { schema as mailbox, contact, issue } from "../duelist.js";
@@ -63,17 +66,18 @@ for (const [mode, size] of [["1v1", 2], ["2v2", 4]]) test(`${mode} selection wai
 });
 
 // Run the table's real frame loop with confirmed Class Orbit actions in place of the native HUD.
-function table(a, t) {
+function table(a, t, live = { name: "first", arena: a, peers: [t] }) {
   const source = readFileSync(new URL("../table.js", import.meta.url), "utf8");
   let action, frame;
+  const dolls = new Float32Array(272*16);
   const step = runInNewContext(source.replace(/^import .*$/gm, "").replace("export function step", "function step") + "\nstep", {
-    create, act, tick, view, pick, focus, connectView, command,
-    spawn: data => data, on() {}, buffers: { dolls: new Float32Array(272 * 16) },
-    canvas: { width: 720, height: 720 }, room: { name: "first" }, me: t.player,
-    having: key => key === "arena" ? [{ arena: a }] : [t],
+    create, act, tick, view, pick, focus, connectView, command, profiles, readChoice, packChoice, accrual,
+    spawn: data => data, on() {}, buffers: { dolls },
+    canvas: { width: 720, height: 720 }, room: live, me: t.player,
+    having: key => key === "arena" ? [{ arena: live.arena }] : live.peers,
     hud(s, ui) {
-      frame = { s, ...ui };
-      return action ? { action } : null;
+      frame = { s, ...ui, dolls };
+      return typeof action === "object" ? action : action ? { action } : null;
     },
   });
   return key => {
@@ -354,18 +358,33 @@ for (const size of [2, 4]) test(`${size} from normal purchases through Overdrive
   const lane = () => arena.follow(structuredClone(a), cache).lanes[0];
   for (let w = 1; w <= 50 && a.phase !== 3; w++) {
     assert.equal(a.wave, w);
-    play(r, 300);
+    const duration = w > 20 ? 100 : 400;
+    assert.equal(lane().left, duration);
+    play(r, w > 20 ? 30 : 300);
+    if (w > 20) {
+      const before = structuredClone(lane().grid);
+      assert.ok(issue(peers[0], a, "summon", 0, 59));
+      play(r, 1);
+      assert.equal(a.rejected & 1, 1);
+      assert.deepEqual(lane().grid, before);
+    }
     if (w === 6) all("hire");
     if (lane().used >= lane().cap - 10 && lane().cap < 100) all("expand");
     if (w % 2 && lane().gold >= 20) all("curse", 0);
-    while (plan.length && costs[plan[0][0]] <= lane().essence && supply[plan[0][0]] + lane().used <= lane().cap)
+    while (w <= 20 && plan.length && costs[plan[0][0]] <= lane().essence && supply[plan[0][0]] + lane().used <= lane().cap)
       all("summon", ...plan.shift());
     if (!plan.length) for (let j = 0; j < 60; j++) {
       const s = lane();
       if (s.grid[j] === j + 1 && !s.up[j] && costs[s.tier[j]] <= s.essence) all("evolve", j);
     }
-    play(r, 400 - a.age);
+    play(r, duration - a.age - 1);
+    assert.equal(a.phase, 1);
+    assert.equal(arena.follow(structuredClone(a), {}).lanes[0].left, 1);
+    play(r, 1);
     assert.equal(a.phase, 2);
+    assert.equal(a.age, 0);
+    const fresh = arena.follow(structuredClone(a), {});
+    assert.ok(fresh.lanes.every(s => s.phase === "battle" && s.left === 0));
     if (w >= 21) assert.equal(lane().army.kind[lane().allies], 26);
     for (let n = 0; n < 5000 && a.phase === 2; n++) {
       if (n === 63) r.writer.game = null;
@@ -375,4 +394,517 @@ for (const size of [2, 4]) test(`${size} from normal purchases through Overdrive
   assert.ok(a.wave >= 22, `ended at ${a.wave}`);
   assert.equal(a.phase, 3);
   assert.equal(a.winner, 2);
+});
+
+for (const [mode,size] of [['1v1',2],['2v2',4]]) test(`${mode} connects continuously or cancels before initialization`, () => {
+  for (const cancel of [true,false]) {
+    const a=record(schema), t={player:1,duelist:record(mailbox)}, step=table(a,t);
+    step(mode);
+    assert.equal(step().connecting,size);
+    assert.equal(step(cancel?'leave':undefined).connecting,size);
+    assert.equal(!!step().connecting,!cancel);
+    a.code=17;
+    assert.equal(step().duel?.screen,cancel?undefined:'wait');
+    referee(a,[t],.05,1,{});
+    assert.equal(step().duel?.screen,cancel?undefined:'lobby');
+    assert.equal(t.duelist.want,cancel?0:size);
+  }
+});
+
+test('camera only kicks for the active viewed battle, never under reduced motion',()=>{
+  const source=readFileSync(new URL('../table.js',import.meta.url),'utf8');
+  function path(done,shake,center,reduceMotion=false){
+    const lane=Object.assign(create('pvp'),{phase:'battle',done,shake});
+    const duel={lane,center:center && {...lane,...center},screen:'play',a:{fraction:0}};
+    const step=runInNewContext(source.replace(/^import .*$/gm,'').replace('export function step','function step')+'\n()=>{step(.05);return cameraRig.at[3]}',{
+      create,view,focus,connectView:()=>duel,spawn:data=>data,on(){},buffers:{dolls:new Float32Array(272*16)},
+      canvas:{width:390,height:844},room:{name:'test'},me:{reduceMotion},having:()=>[],hud(){}
+    });
+    return Array.from({length:106},step);
+  }
+  const quiet=path(false,0),hit=path(false,7);
+  assert.notDeepEqual(hit,quiet);
+  assert.deepEqual(path(true,7),quiet);
+  assert.deepEqual(path(true,7,{done:false,shake:0}),quiet);
+  assert.deepEqual(path(true,0,{done:false,shake:7}),hit);
+  assert.deepEqual(path(true,7,{done:true,shake:7}),quiet);
+  assert.deepEqual(path(true,0,{done:false,shake:7},true),path(false,0,null,true));
+});
+for (const mode of ["solo", "reflex", "1v1", "2v2"]) test(mode + " confirms only valid unlocked builds and persists the exact draft", () => {
+  const a = record(schema), t = { player:1, duelist:record(mailbox) };
+  a.code = 45;
+  const step = table(a,t), p = t.duelist;
+  for (const arg of [7,8,9,1.2,null]) {
+    step({action:mode,arg});
+    const frame = step();
+    assert.equal(frame.started,false);
+    assert.equal(p.want,0);
+    assert.equal(p.chosenClass,0);
+  }
+  p.prestige = 2;
+  const picks = [1,0,2,6,1,2], arg = packChoice(8,picks);
+  step({action:mode,arg});
+  const frame = step();
+  assert.equal(frame.profile,p);
+  assert.deepEqual(profiles.selected(p),{id:8,picks});
+  if (mode.includes("v")) {
+    assert.equal(p.choice,arg);
+    assert.equal(frame.duel.screen,"wait");
+  } else {
+    assert.equal(frame.s.builder,8);
+    assert.deepEqual(frame.s.picks,picks);
+    frame.s.phase="lost";
+    step(mode);
+    assert.deepEqual(step().s.picks,picks);
+  }
+});
+
+test("the home screen can Prestige at the fractional cap and resets locked choices",()=>{
+  const t={player:1,duelist:record(mailbox)},step=table(record(schema),t);
+  Object.assign(t.duelist,{xp:812,xpFraction:500000,chosenClass:5});
+  step("promote");
+  assert.equal(t.duelist.prestige,1);
+  assert.equal(t.duelist.chosenClass,0);
+  assert.equal(profiles.experience(t.duelist),0);
+});
+
+
+test("Custom tiles and deployed units carry source IDs without lifting projectile targets", () => {
+  const t={player:1,duelist:record(mailbox)}, step=table(record(schema),t);
+  t.duelist.prestige=2;
+  step({action:"solo",arg:packChoice(8,[1,2,6,0,2,1])});
+  const {s,dolls}=step();
+  assert.ok(act(s,"summon",2,2));
+  step();assert.equal(dolls[13],6);
+  step("ready");assert.equal(dolls[13],6);
+  assert.equal(dolls[29],0);
+  assert.doesNotMatch(readFileSync(new URL("../host.js",import.meta.url),"utf8"),/d\.aim\.xyz/);
+});
+
+for (const mode of ["solo", "reflex"]) test(`${mode} rejects Hire without its owner and credits the restored owner's retry`, () => {
+  const t = { player: 1, duelist: record(mailbox) }, p = t.duelist;
+  const live = { name: "first", arena: record(schema), peers: [t] };
+  const step = table(live.arena, t, live);
+  step(mode);
+  const s = step().s;
+  live.peers = [];
+  step("hire");
+  assert.deepEqual([s.miners, s.essence], [1, 175]);
+  live.peers = [t];
+  step("hire");
+  assert.deepEqual([s.miners, s.essence], [2, 115]);
+  for (let n = 0; n < 8000 && s.phase !== "lost"; n++) step();
+  assert.equal(s.phase, "lost");
+  if (mode === "solo") assert.equal(s.wave, 5);
+  assert.deepEqual([p.xp, p.runMode], [(s.wave - 1) * 5, 0]);
+});
+
+for (const mode of ["solo", "reflex"]) test(`${mode} cannot accept orders for a replacement profile with a copied ticket`, () => {
+  const t = { player: 1, duelist: record(mailbox) };
+  const live = { name: "first", arena: record(schema), peers: [t] };
+  const step = table(live.arena, t, live);
+  step(mode);
+  const s = step().s, replacement = structuredClone(t);
+  live.peers = [replacement];
+  step("hire");
+  step("ready");
+  assert.deepEqual([s.phase, s.miners, s.essence], ["build", 1, 175]);
+  live.peers = [t];
+  step("hire");
+  for (let n = 0; n < 8000 && s.phase !== "lost"; n++) step();
+  assert.equal(s.phase, "lost");
+  assert.ok(t.duelist.xp > 0);
+  live.peers = [replacement];
+  step();
+  assert.equal(replacement.duelist.xp, 0);
+  assert.notEqual(replacement.duelist.runMode, 0);
+});
+
+function awayAtLoss(mode, replacement, hire = true) {
+  const p = record(mailbox), t = { player: 1, duelist: p };
+  const live = { name: "first", arena: record(schema), peers: [t] };
+  const step = table(live.arena, t, live);
+  step({ action: mode, arg: 1 });
+  const s = step().s;
+  if (hire) step("hire");
+  step("ready");
+  assert.equal(s.phase, "battle");
+  const clone = structuredClone(t);
+  live.peers = replacement ? [clone] : [];
+  for (let n = 0; n < 8000 && s.phase !== "lost"; n++) step();
+  assert.equal(s.phase, "lost");
+  assert.ok(s.wave > 1);
+  assert.equal(p.xp, 0);
+  assert.ok(p.runMode);
+  return { p, t, live, step, s, clone };
+}
+
+for (const mode of ["solo", "reflex"]) for (const replacement of [false, true]) {
+  for (const home of [false, true]) test(`${mode} defers lethal tick with ${replacement ? "clone" : "missing record"}, ${home ? "Home" : "stay"}`, () => {
+    const { p, t, live, step, s, clone } = awayAtLoss(mode, replacement);
+    if (home) step("quit");
+    assert.equal(step().started, !home);
+    assert.equal(p.xp, 0);
+    assert.deepEqual(clone.duelist, p);
+    live.peers = [{ ...t }]; // new native wrapper, same owner profile
+    step();
+    step();
+    assert.deepEqual([p.xp, p.runMode, p.runId], [(s.wave - 1) * 5, 0, 1]);
+    live.peers = [clone];
+    step();
+    assert.equal(clone.duelist.xp, 0);
+    assert.ok(clone.duelist.runMode);
+  });
+}
+
+for (const mode of ["solo", "reflex"]) {
+  test(`${mode} Retry waits for the launching profile and settles before the next ticket`, () => {
+    const { p, t, live, step, s, clone } = awayAtLoss(mode, true);
+    step(mode);
+    assert.deepEqual(clone.duelist, p);
+    assert.equal(step().s, s);
+    live.peers = [t];
+    step(mode);
+    const next = step().s;
+    assert.deepEqual([next.phase, next.builder, p.runId, p.xp], ["build", 1, 2, (s.wave - 1) * 5]);
+    step("quit");
+    assert.deepEqual([p.runMode, p.xp], [0, (s.wave - 1) * 5]);
+  });
+
+  test(`${mode} stale Retry cannot overwrite a superseding ticket`, () => {
+    const { p, t, live, step } = awayAtLoss(mode, false);
+    assert.ok(profiles.beginRun(p, t.player, mode));
+    live.peers = [t];
+    step(mode);
+    step("quit");
+    assert.deepEqual([p.runId, p.xp, p.runMode], [2, 0, mode === "solo" ? 1 : 2]);
+  });
+
+  test(`${mode} idle loss still closes on delayed return without XP`, () => {
+    const { p, t, live, step } = awayAtLoss(mode, true, false);
+    step("quit");
+    live.peers = [t];
+    step();
+    assert.deepEqual([p.runId, p.xp, p.runMode], [1, 0, 0]);
+  });
+}
+
+for (const mode of ["solo", "reflex"]) test(`${mode} closes an absent owner's active quit without paying cleared waves`, () => {
+  const p = record(mailbox), t = { player: 1, duelist: p };
+  const live = { name: "first", arena: record(schema), peers: [t] };
+  const step = table(live.arena, t, live);
+  step(mode);
+  const s = step("hire").s;
+  step("ready");
+  for (let n = 0; n < 2000 && s.wave === 1; n++) step();
+  assert.equal(s.wave, 2);
+  live.peers = [];
+  step("quit");
+  assert.ok(p.runMode);
+  live.peers = [t];
+  assert.equal(step().started, false);
+  assert.deepEqual([p.xp, p.runMode], [0, 0]);
+});
+
+for (const mode of ["solo", "reflex"]) test(`${mode} grants once on loss, never on quit; retry uses the same class`,()=>{
+  const p = record(mailbox), t = {player:1,duelist:p}, step = table(record(schema),t);
+  step({action:mode,arg:1});
+  const first = step().s;
+  step("hire");step("ready");
+  for (let n=0;n<2000 && first.wave===1 && first.phase!=="lost";n++) step();
+  assert.ok(first.wave>1);
+  step("quit");assert.equal(profiles.experience(p),0);assert.equal(p.runMode,0);
+  step({action:mode,arg:1});
+  const s=step().s;
+  step("hire");
+  for (let n=0;n<8000 && s.phase!=="lost";n++) step(s.phase==="build"?"ready":undefined);
+  assert.equal(s.phase,"lost");assert.ok(s.wave>1);
+  const expected = (s.wave-1)*5;
+  assert.equal(profiles.experience(p),expected);
+  step();step();assert.equal(profiles.experience(p),expected);
+  step(mode);assert.equal(step().s.builder,1);
+  step("quit");assert.equal(profiles.experience(p),expected);
+});
+
+function duelPair(t, code, choice = 1) {
+  const a = { ...record(schema), code }, writer = {};
+  const rival = { player: 2, duelist: record(mailbox) }, peers = [t, rival];
+  const live = { name: "first", arena: a, peers };
+  let frame = table(a, t, live), now = 0;
+  function step() { referee(a, peers, 0.05, now += 0.05, writer); }
+  function advance(key) {
+    contact(rival.duelist, a, 2);
+    const ui = frame(key);
+    step();
+    return ui;
+  }
+  advance({ action: "1v1", arg: choice });
+  function ready() {
+    assert.ok(issue(rival, a, "ready"));
+    advance("ready");
+    assert.equal(a.phase, 1);
+  }
+  function finish() {
+    for (let n = 0; n < 12000 && a.phase !== 3; n++) advance();
+    assert.equal(advance().duel.screen, "result");
+    assert.deepEqual([a.cleared, a.active[0], a.forfeit], [5, 1, 0]);
+  }
+  return { a, rival, live, advance, step, ready, finish,
+    frame: key => frame(key), reload() { frame = table(a, t, live); } };
+}
+
+function afterClear() {
+  const t = { player: 1, duelist: record(mailbox) }, pair = duelPair(t, 1234);
+  pair.ready();
+  pair.advance("hire");
+  for (let n = 0; n < 2000 && !pair.a.cleared; n++) pair.advance();
+  assert.deepEqual([pair.a.cleared, pair.a.active[0], t.duelist.runMode], [1, 1, 3]);
+  return { ...pair, t, p: t.duelist };
+}
+
+test("a seated first result after a menu detour pays the cleared wave only to the launching profile", () => {
+  const { a, live, rival, frame, t, p, step } = afterClear();
+  live.name = "second";
+  live.arena = { ...record(schema), code: 1235 };
+  assert.equal(frame().started, false);
+  step();
+  assert.deepEqual([p.code, p.want, a.missing], [1235, 0, 1]);
+  contact(rival.duelist, a, 0);
+  step();
+  assert.deepEqual([a.phase, a.forfeit, seat(a, t.player)], [3, 2, 0]);
+  live.name = "first";
+  live.arena = a;
+  const copy = structuredClone(t);
+  live.peers = [copy];
+  frame();
+  assert.deepEqual([copy.duelist.xp, copy.duelist.runMode], [0, 3]);
+  live.peers = [t];
+  frame();
+  assert.deepEqual([p.xp, p.runMode, p.runId], [10, 0, 1]);
+  frame();
+  assert.equal(p.xp, 10);
+});
+
+for (const missing of ["arena", "owner", "both"]) test(`Connecting Cancel before a rival forfeits closes the exact run with missing ${missing}`, () => {
+  const { a, rival, t, p, frame, live, step } = afterClear();
+  if (missing !== "owner") live.arena = undefined;
+  if (missing !== "arena") live.peers = [rival];
+  const ui = frame("leave");
+  assert.equal(ui.duel, null);
+  assert.equal(ui.connecting, 2);
+  const immediate = [p.want, p.runMode];
+  contact(rival.duelist, a, 0);
+  step();
+  assert.equal(a.phase, 3);
+  live.arena = a;
+  live.peers = [t, rival];
+  assert.ok(!frame().connecting);
+  frame();
+  assert.deepEqual([p.xp, p.want, p.runMode, p.runId], [0, 0, 0, 1]);
+  assert.deepEqual(immediate, missing === "arena" ? [0, 0] : [2, 3]);
+});
+
+test("a temporary unrelated profile cannot consume the missing owner's Cancel", () => {
+  const { a, live, rival, frame, t, p, step } = afterClear();
+  live.peers = [];
+  live.arena = undefined;
+  assert.equal(frame("leave").connecting, 2);
+  const other = structuredClone(t);
+  other.duelist.receiptCode = other.duelist.code = 1235;
+  live.peers = [other];
+  frame();
+  assert.deepEqual([other.duelist.runMode, other.duelist.want], [3, 2]);
+  contact(rival.duelist, a, 0);
+  step();
+  live.arena = a;
+  live.peers = [t];
+  frame();
+  assert.deepEqual([p.xp, p.want, p.runMode], [0, 0, 0]);
+});
+
+for (const newer of [true, false]) test(`pending Cancel ignores a ${newer ? "higher-ID" : "copied"} replacement ticket`, () => {
+  const { a, live, rival, frame, t, p, step } = afterClear();
+  live.peers = [];
+  live.arena = undefined;
+  assert.equal(frame("leave").connecting, 2);
+  const other = structuredClone(t);
+  if (newer) Object.assign(other.duelist, { code: 1235, receiptCode: 1235, runId: 2, receiptRun: 2 });
+  const before = { ...other.duelist };
+  live.peers = [other];
+  frame();
+  assert.deepEqual(other.duelist, before);
+  contact(rival.duelist, a, 0);
+  step();
+  assert.equal(a.phase, 3);
+  live.arena = a;
+  live.peers = [t];
+  frame();
+  frame();
+  assert.deepEqual([p.xp, p.want, p.runMode, p.runId], [0, 0, 0, 1]);
+});
+
+test("a replacement while the arena is visible cannot rebind the displayed Cancel", () => {
+  const { a, live, rival, frame, t, p, step } = afterClear();
+  const other = structuredClone(t);
+  Object.assign(other.duelist, { code: 1235, receiptCode: 1235, runId: 2, receiptRun: 2 });
+  const before = { ...other.duelist };
+  live.peers = [other];
+  frame();
+  live.arena = undefined;
+  assert.equal(frame("leave").connecting, 2);
+  contact(rival.duelist, a, 0);
+  step();
+  live.arena = a;
+  live.peers = [t];
+  frame();
+  assert.deepEqual([p.xp, p.want, p.runMode], [0, 0, 0]);
+  assert.deepEqual(other.duelist, before);
+});
+
+test("the previous match ID in a cleared lobby does not block a replacement record", () => {
+  const { a, live, rival, frame, t, step } = afterClear();
+  contact(rival.duelist, a, 0);
+  step();
+  assert.equal(frame("ready").duel.screen, "result");
+  step();
+  assert.deepEqual([a.phase, a.matchId], [0, 1]);
+  live.peers = [structuredClone(t)];
+  assert.equal(frame().duel?.screen, "lobby");
+});
+
+test("a pending Cancel must not close a newer run for the returning owner", () => {
+  const { live, frame, t, p } = afterClear();
+  live.peers = [];
+  assert.equal(frame("leave").connecting, 2);
+  assert.ok(profiles.beginRun(p, t.player, "1v1"));
+  live.peers = [t];
+  frame();
+  assert.deepEqual([p.runId, p.runMode, p.xp], [2, 3, 0]);
+});
+
+test("an active snapshot without the launch field cannot open a ticket or crash rejoin", () => {
+  const t = { player: 1, duelist: record(mailbox) };
+  const { ready, live, a, frame } = duelPair(t, 1234);
+  ready();
+  live.arena = { ...a, runIds: undefined };
+  frame();
+  assert.equal(t.duelist.runId, 0);
+  live.arena = a;
+  frame();
+  assert.equal(t.duelist.runId, 1);
+});
+
+test("cold first build in a second room pays, including a direct rematch without a lobby", () => {
+  const t = { player: 1, duelist: record(mailbox) }, p = t.duelist;
+  const first = duelPair(t, 1234);
+  first.ready();
+  first.advance("hire");
+  first.finish();
+  assert.equal(p.xp, 50);
+  const second = duelPair(t, 1235), games = [];
+  for (const id of [1, 2]) {
+    second.ready();
+    if (id === 1) second.reload(); // Ready consumed; no local frame of the new game yet.
+    second.advance("hire");
+    second.finish();
+    games.push([p.receiptCode, p.receiptMatch, p.runId, p.xp]);
+  }
+  assert.deepEqual(games, [[1235, 1, 2, 100], [1235, 2, 3, 150]]);
+});
+
+test("only a live, unlocked, intact receipt restores the pinned selection", () => {
+  const p = { ...record(mailbox), prestige: 2 }, t = { player: 1, duelist: p };
+  const picks = [1, 2, 0, 6, 1, 2];
+  const { a, advance, ready } = duelPair(t, 1234, packChoice(8, picks));
+  ready();
+  advance();
+  assert.equal(p.receiptRun, 1);
+  assert.ok(profiles.choose(p, 2));
+  for (const change of [{ runMode: 0 }, { runId: 2 }, { prestige: 1 }, { receiptChoice: 2 }, { receiptSeat: 2 }]) {
+    const other = { ...p, ...change };
+    connectView({}, { player: 1, duelist: other }, a, "first");
+    assert.equal(other.chosenClass, 2);
+  }
+  connectView({}, t, a, "first");
+  assert.deepEqual(profiles.selected(p), { id: 8, picks });
+});
+
+for (const custom of [false, true]) test(`rejoining restores the pinned ${custom ? "Custom draft" : "Lycan"} after confirming elsewhere`, () => {
+  const p = record(mailbox), t = { player: 1, duelist: p };
+  const picks = [1, 2, 0, 6, 1, 2];
+  if (custom) p.prestige = 2;
+  const choice = custom ? packChoice(8, picks) : 1;
+  const { a, live, advance, ready, finish } = duelPair(t, 1234, choice);
+  ready();
+  advance("hire");
+  const pinned = profiles.selected(p);
+  live.name = "second";
+  live.arena = { ...record(schema), code: 1235 };
+  const other = custom ? packChoice(8, [0, 1, 2, 0, 1, 2]) : 2;
+  advance({ action: "1v1", arg: other });
+  assert.equal(advance("leave").duel.screen, "wait");
+  assert.notDeepEqual(profiles.selected(p), pinned);
+  assert.deepEqual([p.want, p.runId, a.missing], [0, 1, 1]);
+  live.name = "first";
+  live.arena = a;
+  assert.equal(advance().duel.lane.builder, pinned.id);
+  assert.deepEqual([a.missing, p.choice], [0, choice]);
+  const restored = profiles.selected(p);
+  finish();
+  ready();
+  advance("hire");
+  finish();
+  assert.deepEqual([restored, profiles.selected(p), a.choices[0], p.runId, p.xp], [pinned, pinned, choice, 2, 100]);
+});
+
+test("a short visit to another menu restores the seated faction and pays both games across rematch", () => {
+  const p = record(mailbox);
+  const { a, rival, live, advance, ready, finish } = duelPair({ player: 1, duelist: p }, 1234);
+  const games = [];
+  for (const id of [1, 2]) {
+    ready();
+    assert.deepEqual([a.matchId, a.phase], [id, 1]);
+    const builder = advance("hire").duel.lane.builder;
+    assert.equal(a.acted, 1);
+    if (id === 1) {
+      live.name = "second";
+      live.arena = { ...record(schema), code: 1235 };
+      assert.equal(advance().started, false);
+      assert.deepEqual([p.want, p.choice, a.missing], [0, 0, 1]);
+      live.name = "first";
+      live.arena = a;
+      assert.equal(advance().duel.lane.builder, 1);
+      assert.equal(a.missing, 0);
+    }
+    finish();
+    games.push([builder, a.choices[0], p.choice, p.chosenClass, p.runId, p.xp]);
+  }
+  assert.deepEqual(games, [[1, 1, 1, 1, 1, 50], [1, 1, 1, 1, 2, 100]]);
+  assert.equal(rival.duelist.xp, 0);
+});
+
+for(const size of [2,4]) test(`${size} seats: actual table pays only the owner's cleared waves at the result`,()=>{
+  const a=record(schema), writer={}, peers=Array.from({length:size},(_,i)=>({player:i+1,duelist:record(mailbox)}));
+  const t=peers[0],step=table(a,t);
+  let now=0;
+  function advance(key){
+    for(const other of peers.slice(1)) contact(other.duelist,a,size,2);
+    const view=step(key);
+    referee(a,peers,.05,now+=.05,writer);
+    return view;
+  }
+  advance();advance({action:size===2?"1v1":"2v2",arg:1});advance();
+  for(const other of peers.slice(1)) assert.ok(issue(other,a,"ready"));
+  advance("ready");advance();assert.equal(a.phase,1);
+  advance("hire");
+  for(let i=0;i<12000 && a.phase!==3;i++)advance();
+  assert.equal(a.phase,3);assert.ok(a.cleared>0);assert.equal(a.active[0],1);
+  advance();advance();assert.equal(profiles.experience(t.duelist),a.cleared*10);
+  for(const other of peers.slice(1))assert.equal(profiles.experience(other.duelist),0);
+  assert.equal(t.duelist.runMode,0);
+  const xp=profiles.experience(t.duelist);
+  for(const other of peers.slice(1))assert.ok(issue(other,a,"ready"));
+  advance("ready");advance();assert.equal(a.phase,1);
+  advance("leave");advance();assert.equal(profiles.experience(t.duelist),xp);
+  assert.equal(t.duelist.runMode,0);
 });

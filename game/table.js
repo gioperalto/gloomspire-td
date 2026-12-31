@@ -4,7 +4,14 @@ import { buffers } from "./host.js";
 import "./yard.js";
 import { hud } from "./hud.js";
 import { connectView, command } from "./duelView.js";
+import * as profiles from "./progression.js";
+import * as accrual from "./accrual.js";
+import { packChoice, readChoice } from "./duelist.js";
 const link = {};
+const pendingCancels = new WeakMap();
+const pendingLocals = new WeakMap();
+let owner, homeRoom, selfRecord;
+let localRun = null, receipts = {};
 let duel = null;
 const cameraRig = spawn({
   camera: 0,
@@ -12,7 +19,7 @@ const cameraRig = spawn({
   size: [18, 15, 100],
   rotation: [-0.88, 0.23, 0],
 });
-const stage = spawn({ at: [1, 0, 0, 0], host: { count: 0 } });
+const stage = spawn({ at: [1, 0, 0, 0], host: { count: 0, split: 0 } });
 const floor = spawn({ at: [1, 0, 0, 0], yard: { chosen: 0 } });
 let s = create(),
   started = false,
@@ -26,7 +33,7 @@ on("gpu", () => {
 function paint(alpha) {
   let n = 0;
   const data = buffers.dolls;
-  function doll(x, y, z, k, rank, yaw, hp, walking, swing, hit, mist, tx, tz) {
+  function doll(x, y, z, k, rank, yaw, hp, walking, swing, hit, mist, tx, tz, source = 0) {
     if (n >= data.length / 16) return;
     const offset = n++ * 16;
     data[offset] = x;
@@ -51,7 +58,7 @@ function paint(alpha) {
     data[offset + 10] = hit;
     data[offset + 11] = mist;
     data[offset + 12] = tx;
-    data[offset + 13] = 0;
+    data[offset + 13] = source;
     data[offset + 14] = tz;
     data[offset + 15] = 0;
     if (mist)
@@ -84,6 +91,7 @@ function paint(alpha) {
           0,
           0,
           0,
+          s.picks[t],
         );
       }
   } else {
@@ -106,9 +114,12 @@ function paint(alpha) {
           a.mist[i],
           a.strikeX[i],
           a.strikeZ[i],
+          i < scene.allies ? a.source[i] : 0,
         );
       }
   }
+  // Keep miners last: each occupies one doll row but three draw instances.
+  const split = n;
   for (let i = 0; i < s.miners; i++) {
     const u = (clock * 0.103 + i / s.miners) % 1;
     doll(
@@ -127,7 +138,8 @@ function paint(alpha) {
       0,
     );
   }
-  stage.host.count = n;
+  stage.host.split = split;
+  stage.host.count = split + (n - split) * 3;
   if (readyGPU) gpu.writeBuffer(data);
 }
 const surface = spawn({ style: "display:none", press: {} });
@@ -143,12 +155,30 @@ function message(text) {
   note = text;
   ttl = 1.65;
 }
+// Home can discard the displayed court before its native owner is available.
+// Retain the terminal separately; never settle against a cached or copied record.
+function settleLocal() {
+  const p = selfRecord?.duelist, pending = pendingLocals.get(p);
+  if (!pending || pending.run.ticket.player !== me) return;
+  const { run, quit } = pending;
+  accrual.finishLocal(run, selfRecord, me, quit);
+  if (p.runId > run.ticket.id || (p.runId === run.ticket.id && !p.runMode)) pendingLocals.delete(p);
+}
+function endLocal() {
+  if (!localRun) return;
+  pendingLocals.set(localRun.profile, { run: localRun, quit: localRun.court.phase !== "lost" });
+  localRun = null;
+  settleLocal();
+}
 function input(v, dt) {
   ttl -= dt;
   pop -= dt;
   const op = hud(s, {
     started,
+    profile: selfRecord?.duelist,
+    owner,
     duel,
+    connecting: !duel && link.size,
     tile: selected,
     drawer,
     guide,
@@ -164,8 +194,29 @@ function input(v, dt) {
   if (op) {
     const key = op.action;
     ttl = 0;
-    if (key === "1v1" || key === "2v2" || (duel && key !== "drawer" && key !== "close")) {
-      if (!command(link, key, op.arg, selected)) {
+    const p = selfRecord?.duelist;
+    if (key === "promote") {
+      if (p && !started && !link.size) profiles.promote(p);
+      return;
+    }
+    let build;
+    if (key === "solo" || key === "reflex" || key === "1v1" || key === "2v2") {
+      if (!p || duel || (started && !accrual.canRetry(s, selfRecord, me))) return;
+      if (op.arg !== undefined) {
+        const choice = readChoice(op.arg);
+        if (!choice || !profiles.choose(p, choice.builder, choice.picks)) return;
+      }
+      build = profiles.selected(p);
+      if (!build) return;
+    }
+    if (key === "1v1" || key === "2v2" || key === "leave" || (duel && key !== "drawer" && key !== "close")) {
+      if (key === "leave" && duel) accrual.observeMatch(receipts, selfRecord, me, duel.a, true);
+      if (key === "leave" && !duel && link.size && link.code) {
+        const { code, size, mine, matchId, runId, profile } = link;
+        const request = { code, size, mine, matchId, runId, profile, player: me };
+        if (!accrual.cancelMatch(selfRecord, me, request)) pendingCancels.set(profile, request);
+      }
+      if (!command(link, key, build ? packChoice(build.id, build.picks) : op.arg, selected)) {
         message("Waiting for order confirmation");
         return;
       }
@@ -181,7 +232,12 @@ function input(v, dt) {
     }
     if (key === "solo" || key === "reflex") {
       if (link.size) command(link, "leave");
-      s = create(key);
+      s = create(key, build.id, build.picks);
+      localRun = accrual.startLocal(selfRecord, me, s);
+      if (!localRun) {
+        started = false;
+        return;
+      }
       started = true;
       selected = -1;
       drawer = false;
@@ -195,15 +251,12 @@ function input(v, dt) {
       return;
     }
     if (key === "quit") {
+      endLocal();
       started = false;
       guide = false;
       selected = -1;
       drawer = false;
       s = create();
-      return;
-    }
-    if (key === "ward" && act(s, key)) {
-      message("Heart ward   ·   −" + s.ward * 10 + "% leak damage");
       return;
     }
     if (key === "drawer") {
@@ -215,7 +268,11 @@ function input(v, dt) {
       selected = -1;
       return;
     }
-    if (!act(s, key, op.arg, selected)) {
+    // Never spend resources on an order we cannot attribute to this run.
+    if (!accrual.localOwner(localRun, selfRecord, me) || localRun.court !== s) return;
+    const accepted = act(s, key, op.arg, selected);
+    accrual.noteAction(localRun, selfRecord, me, s, key, accepted);
+    if (!accepted) {
       message(
         key === "summon" && op.enabled
           ? "Check supply and tile space"
@@ -228,10 +285,11 @@ function input(v, dt) {
     }
     selected = -1;
     drawer = false;
+    if (key === "ward") message("Heart ward   ·   −" + s.ward * 10 + "% leak damage");
     if (key === "curse") message("Curse queued   ·   +" + s.income + " E per wave");
   } else if (tap && started && !guide && s.phase === "build" && (!duel || duel.writable)) {
     const i = pick(v, pointer.x, pointer.y);
-    selected = selected === i ? -1 : i;
+    selected = selected === i || (s.wave > 20 && !s.grid[i]) ? -1 : i;
     ttl = 0;
     drawer = false;
   }
@@ -240,6 +298,33 @@ function syncCourt() {
   let state, self;
   for (const t of having("arena")) state = t.arena;
   for (const t of having("duelist", "player")) if (t.player === me) self = t;
+  if (owner !== me || homeRoom !== room.name) {
+    if (owner !== me) receipts = {};
+    localRun = null;
+    owner = me;
+    homeRoom = room.name;
+    for (const key of Object.keys(link)) delete link[key];
+    duel = null;
+    started = guide = drawer = false;
+    selected = -1;
+    pop = ttl = elapsed = 0;
+    s = create();
+  }
+  // A copied profile is a missing owner for this launch, not a new client.
+  // Do not let it rebind the view, consume Cancel or collect a cold result.
+  const changed = self && receipts.profile && receipts.profile !== self.duelist;
+  // Phase zero is a lobby; it retains the previous match ID but has no launch.
+  if (changed && state?.phase && receipts.code === state.code && receipts.matchId === state.matchId) self = null;
+  selfRecord = self;
+  if (self) {
+    const pending = pendingCancels.get(self.duelist);
+    if (pending && accrual.cancelMatch(self, me, pending)) pendingCancels.delete(self.duelist);
+    const cache = changed ? {} : receipts;
+    accrual.observeMatch(cache, self, me, state);
+    if (cache.profile) receipts = cache;
+    if (localRun && localRun.court.phase === "lost") endLocal();
+    else settleLocal();
+  }
   const old = duel, turn = link.turn;
   duel = connectView(link, self, state, room.name);
   if (!duel && !old) return;
@@ -263,10 +348,10 @@ export function step(dt) {
     v.scale *= 1.5; v.pitch=.69;
     v.cy = h * 0.51;
   }
-  if (s.phase === "battle" && !me?.reduceMotion) {
+  const scene = duel?.center || s;
+  if (scene.phase === "battle" && !me?.reduceMotion) {
     let near = 6,
       far = -6;
-    const scene = duel?.center || s;
     for (let i = 0; i < scene.count; i++)
       if (scene.army.hp[i] > 0) {
         const z = Math.max(-7, scene.army.z[i]);
@@ -280,8 +365,9 @@ export function step(dt) {
   }
   cameraScale = v.scale;
   cameraCenter = v.cy;
-  if (s.phase === "battle" && s.shake && !me?.reduceMotion)
-    v.cy += Math.sin(clock * 82) * s.shake * 0.52;
+  // Finished lanes and Sanctums stop ticking with their last hit still stored.
+  if (scene.phase === "battle" && !scene.done && scene.shake && !me?.reduceMotion && (!duel || !duel.a.missing))
+    v.cy += Math.sin(clock * 82) * scene.shake * 0.52;
   const c = Math.cos(v.yaw),
     sn = Math.sin(v.yaw),
     up = Math.sin(v.pitch),
@@ -299,6 +385,7 @@ export function step(dt) {
       tick(s);
       elapsed -= 0.05;
       if (s.phase !== phase) {
+        if (s.phase === "lost") endLocal();
         selected = -1;
         drawer = false;
         ttl = 0;

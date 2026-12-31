@@ -1,4 +1,5 @@
-import { slots, seat, actions, lobby, build, battle, result } from "./duelist.js";
+import { slots, seat, actions, lobby, build, battle, result, readChoice } from "./duelist.js";
+import { validBuild } from "./progression.js";
 import { advance, match, order } from "./duel.js";
 import { checkpoint, follow } from "./replay.js";
 export { follow };
@@ -7,9 +8,13 @@ export { seat };
 export const schema = {
   code: "u32", beat: "u32", turn: "u32", size: "u8", ready: "u8", missing: "u8",
   a1: "player", b1: "player", a2: "player", b2: "player", ack: "u32[4]",
+  votes: "u32[4]", choices: "u32[4]",
+  // Pin each owner's next ticket at launch. Only the owner writes a profile.
+  matchId: "u32", runIds: "u32[4]", active: "u32[4]", cleared: "u32", acted: "u8",
   phase: "u8", wave: "u32", age: "u32",
   version: "u32", base: "u16", fraction: "f32", rejected: "u8",
   stock: "u32[48]", sends: "u16[24]", tiles: "u16[240]",
+  curseSpent: "u32[4]", graftHp: "u32[240]", graftPower: "u32[240]", feasts: "u32[240]",
   hearts: "u16[2]", winner: "u8", away: "u32[4]", forfeit: "u8",
 };
 
@@ -17,6 +22,12 @@ function invalidate(a) {
   a.turn = (a.turn + 1) >>> 0 || 1;
   a.ready = 0;
   a.rejected = 0;
+}
+
+function resetEvidence(a) {
+  a.cleared = 0;
+  a.acted = 0;
+  for (let i = 0; i < 4; i++) a.active[i] = 0;
 }
 
 function fresh(a, p) {
@@ -95,12 +106,28 @@ export function referee(a, peers, dt, now, writer) {
       if (seat(a, a[slots[i]]) === i) present |= 1 << i;
     }
     if (a.ready & ~present) invalidate(a);
-    for (const t of peers) {
-      const i = seat(a, t.player);
-      if (i >= 0 && consume(a, t.duelist, i) === "ready") a.ready = a.ready ^ (1 << i);
+    const full = a.size && present === (1 << a.size) - 1;
+    for (let i = 0; i < a.size; i++) {
+      const bit = 1 << i;
+      if (!(present & bit)) continue;
+      const p = peers.find(t => t.player === a[slots[i]]).duelist;
+      if (consume(a, p, i) === "ready") {
+        a.ready ^= bit;
+        a.votes[i] = p.readyChoice;
+      }
+      // A partial result vote only returns to the lobby. A full table can
+      // launch, so recheck every standing vote against its own live profile.
+      if (!(a.ready & bit) || !full) continue;
+      const choice = readChoice(p.choice);
+      if (!Number.isInteger(p.runId) || p.runId < 0 || p.runId >= 0xffffffff ||
+          p.choice !== a.votes[i] || !choice || !validBuild(p, choice.builder, choice.picks)) {
+        a.ready &= ~bit;
+        a.rejected |= bit;
+      } else a.rejected &= ~bit;
     }
-    if (a.phase === result && a.ready === present && (!a.size || present !== (1 << a.size) - 1)) {
+    if (a.phase === result && a.ready === present && !full) {
       invalidate(a);
+      resetEvidence(a);
       a.phase = lobby;
       a.wave = 0;
       a.age = 0;
@@ -108,26 +135,37 @@ export function referee(a, peers, dt, now, writer) {
       a.fraction = 0;
       a.forfeit = 0;
       a.winner = 0;
-      for (const field of [a.stock, a.tiles, a.sends, a.hearts, a.ack, a.away]) {
+      for (const field of [a.stock, a.tiles, a.sends, a.hearts, a.ack, a.away, a.votes, a.choices, a.runIds,
+        a.curseSpent, a.graftHp, a.graftPower, a.feasts]) {
         for (let j = 0; j < field.length; j++) field[j] = 0;
       }
       writer.game = null;
-    } else if (a.size && present === (1 << a.size) - 1 && a.ready === present) {
+    } else if (full && a.ready === present) {
       invalidate(a);
+      // Refuse another start rather than alias an earlier owner ticket.
+      if (a.matchId === 0xffffffff) {
+        a.rejected = present;
+        return;
+      }
+      resetEvidence(a);
+      a.matchId++;
       a.phase = build;
       a.forfeit = 0;
       a.winner = 0;
-      for (let i = 0; i < a.size; i++) a.away[i] = 0;
+      for (let i = 0; i < a.size; i++) {
+        a.away[i] = 0;
+        a.runIds[i] = peers.find(t => t.player === a[slots[i]]).duelist.runId + 1;
+      }
       a.age = 0;
       a.fraction = 0;
       a.hearts[0] = 1000;
       a.hearts[1] = 1000;
-      checkpoint(a, match(a.size), writer);
+      checkpoint(a, match(a.size, a.votes), writer);
     }
     return;
   }
   if (interrupted(a, peers)) return;
-  const g = follow(a, writer);
+  let g = follow(a, writer);
   let changed = false;
   if (a.phase === build) {
     for (let i = 0; i < a.size; i++) {
@@ -136,6 +174,7 @@ export function referee(a, peers, dt, now, writer) {
       const p = t.duelist, key = consume(a, p, i);
       if (!key) continue;
       if (order(g, i, key, p.arg, p.cell)) {
+        a.acted |= 1 << i;
         a.rejected = a.rejected & ~(1 << i);
         changed = true;
       } else a.rejected = a.rejected | (1 << i);
@@ -155,7 +194,13 @@ export function referee(a, peers, dt, now, writer) {
       break;
     }
     a.phase = g.phase === "battle" ? battle : build;
-    if (a.phase === build) checkpoint(a, g, writer);
+    if (a.phase === build) {
+      // Only payout enters a new build. Lost and forfeited waves never pay.
+      a.cleared++;
+      for (let i = 0; i < a.size; i++) if (a.acted & (1 << i)) a.active[i]++;
+      a.acted = 0;
+      g = checkpoint(a, g, writer, true);
+    }
   }
   a.age = g.age;
   a.fraction = ticks;

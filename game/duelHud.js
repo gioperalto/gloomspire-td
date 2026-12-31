@@ -32,9 +32,16 @@ export function panel(d, { line, btn, w, h }) {
   const { a, mine, size, screen, lane } = d;
   const cx = w / 2, cy = h / 2, width = Math.min(w - 10, 420), unit = Math.min(1, h / 336);
   const mode = size === 2 ? "1v1" : "2v2";
+  if (screen === "connecting") {
+    const card = Math.min(width, 356);
+    line("duelPanel", "", cx, cy, card, 240 * unit, 1, plate + "border:1px solid #986c45;box-shadow:0 8px 36px #08030ace;");
+    line("duelTitle", mode + "   ◆   " + (d.courtName || "Vampire Court"), cx, cy - 77 * unit, card, 30, 12, "color:#f0ca83;letter-spacing:1.5px;");
+    line("duelInfo", "Connecting to arena…", cx, cy - 19 * unit, card, 42, Math.min(24,card/13), "font-family:Georgia,serif;");
+    return btn("duel_leave", "Cancel", cx, cy + 62 * unit, card - 48) ? { action: "leave" } : null;
+  }
   const voted = !!(a.ready & (1 << mine));
   const full = slots.slice(0, size).every(k => !!a[k]);
-  let title = mode + "  ·  Vampire Court", info = "", buttons = [["Cancel", "leave"]];
+  let title = mode + "  ·  " + (d.courtName || "Vampire Court"), info = "", buttons = [["Cancel", "leave"]];
   if (screen === "wait") {
     info = a.size && a.size !== size ? "Another mode is using this room."
       : full ? "Court full. Waiting for a seat…" : "Joining the court…";
@@ -63,6 +70,7 @@ export function panel(d, { line, btn, w, h }) {
     }
     info = rows.join("\n") + "\n\n" + (end ? (a.forfeit ? "Forfeit" : "Wave " + a.wave) + "   A ♥ " + a.hearts[0] + "   B ♥ " + a.hearts[1]
       : full ? "All ready starts a 20s build." : "Waiting for players in this room");
+    if (end && d.account) info += "\n" + d.account;
     if (end) buttons = [["Leave", "leave"]];
     if (full || end) buttons.push([voted ? "Unready" : end ? "Rematch" : "Ready", "ready"]);
   }

@@ -32,3 +32,12 @@ for (const [w, h] of [[320, 568], [720, 720], [844, 390]]) test(`PvP touch paths
   target = "Rematch";
   assert.equal(panel(ui, draw).action, "ready");
 });
+
+test('Cancel works without an arena or player record',()=>{
+  for(const size of [2,4]){
+    const lines=[];
+    const op=panel({screen:'connecting',size},{w:320,h:568,line:(id,text)=>lines.push(text),btn:(id,text)=>text==='Cancel'});
+    assert.ok(lines.includes('Connecting to arena…'));
+    assert.equal(op.action,'leave');
+  }
+});

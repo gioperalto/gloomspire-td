@@ -1,12 +1,14 @@
 import {figure} from "./figures.js";
-export const schema = { count: "u16" };
+export const schema = { count: "u16", split: "u16" };
 export const local = true;
 const relief=new Float32Array(219759*16);
 let cursor=relief.length*0,section=relief.length*0,restored=relief.length===0;
 on("gpu",()=>{cursor=0;section=0;restored=false});
 const sink={vertex(x,y,z,nx,ny,nz,r,g,b,ao,part,bone,emit){let i=cursor;cursor+=16;relief[i]=x;relief[i+1]=y;relief[i+2]=z;relief[i+4]=nx;relief[i+5]=ny;relief[i+6]=nz;relief[i+8]=r;relief[i+9]=g;relief[i+10]=b;relief[i+11]=ao;relief[i+12]=part;relief[i+13]=bone;relief[i+14]=emit}};
 on("frame",()=>{if(section>=43){if(!restored){gpu.writeBuffer(relief);restored=true}return}const begin=cursor;figure(sink,section++);gpu.writeBuffer(relief,begin,cursor-begin)});
-export const vertexCount=29592;
+// Only the miner exceeds one segment. Its 29,592 vertices divide into
+// three whole-triangle segments, all sharing the same pose and animation.
+export const vertexCount = 9864;
 export const instances = "host_count";
 export const bounds = 24;
 export const buffers = { dolls: new Float32Array(272 * 16), foundryData: relief };
@@ -16,9 +18,13 @@ var<storage,read> foundryData:array<Carved>;
 struct Doll { pose:vec4f, info:vec4f, anim:vec4f, aim:vec4f }
 var<storage,read> dolls:array<Doll>;
 struct VertexOutput { at:vec3f, pigment:vec3f, mask:vec3f }
-fn vertex(raw:VertexInput,thing:Thing,i:u32)->VertexOutput {
+fn vertex(raw:VertexInput,thing:Thing,slot:u32)->VertexOutput {
+ let rowBase=min(slot,u32(host_split(thing)));
+ let minerSlot=slot-rowBase;
+ let i=rowBase+minerSlot/3u;
+ let segmentOffset=(minerSlot%3u)*${vertexCount}u;
  let unit=u32(dolls[i].info.x);let index=select(unit,unit+37u,unit<6u&&dolls[i].info.y>0.);let startIndex=array<u32,44>(0u,6138u,12510u,18507u,23679u,29757u,37455u,41031u,44571u,48063u,51783u,54843u,58803u,62163u,66795u,68769u,73227u,74913u,76599u,81231u,84687u,89709u,93165u,97125u,101157u,104592u,109650u,115254u,117156u,120432u,122478u,126006u,130842u,134058u,137814u,142380u,171972u,174126u,181470u,189336u,196989u,204111u,210855u,219759u);
- let j=startIndex[index]+raw.vertexIndex;if(j>=startIndex[index+1u]){return VertexOutput(dolls[i].pose.xyz,vec3f(0.),vec3f(0.));}
+ let j=startIndex[index]+segmentOffset+raw.vertexIndex;if(j>=startIndex[index+1u]){return VertexOutput(dolls[i].pose.xyz,vec3f(0.),vec3f(0.));}
  let v=foundryData[j];
  let d=dolls[i];let k=i32(d.info.x);let layer=i32(v.mark.x);let b=v.mark.y;
  let mine=k==35;let dog=k==27||k==29;let vamp=k<6;let man=!mine&&!dog&&!vamp;
@@ -38,7 +44,7 @@ fn vertex(raw:VertexInput,thing:Thing,i:u32)->VertexOutput {
  return VertexOutput(pt,select(vec3f(.016),select(vec3f(1.,.67,.12),vec3f(.96,.04,.19),vamp),b==6.),vec3f(0.));
  }
  if(b==7.&&d.anim.y>0.&&(k==3||ranged)){
- let start=origin+vec3f(0.,.66*h,0.);let end=d.aim.xyz+vec3f(0.,.49,0.);
+ let start=origin+vec3f(0.,.66*h,0.);let end=vec3f(d.aim.x,.49,d.aim.z);
  let u=select(clamp(1.-d.anim.y+p.x*.18,0.,1.),p.x+.5,k==3);
  return VertexOutput(mix(start,end,u)+vec3f(0.,p.y*.087,0.),select(vec3f(1.,.8,.33),vec3f(1.,.025,.13),vamp),vec3f(0.));
  }
@@ -99,6 +105,13 @@ fn vertex(raw:VertexInput,thing:Thing,i:u32)->VertexOutput {
  col+=vec3f(.17,.076,.049)*smoothstep(.54,1.,dot(litN,normalize(vec3f(.93,.31,-.13))));
  }
  col=mix(col,vec3f(.009,.004,.021),smoothstep(.5,.94,fres)*.85);col+=d.anim.z*vec3f(.48,.17,.14);
+ // Preserve the original Court models while identifying each tier's source.
+ if(vamp && d.aim.y>0.){
+   let palette=array<vec3f,8>(vec3f(1.),vec3f(1.,.53,.16),vec3f(.4,.69,1.),vec3f(.73,.31,1.),
+     vec3f(.36,.88,.31),vec3f(1.,.47,.53),vec3f(.67,.96,1.),vec3f(.14,.85,.74));
+   let tint=palette[min(7u,u32(d.aim.y))];
+   col=mix(col,tint*(.055+dot(col,vec3f(.38,.5,.24))),.62);
+ }
  return VertexOutput(origin+rot*p*h,col,vec3f(0.));
 }
 fn fragment(c:VertexOutput)->vec4f{
