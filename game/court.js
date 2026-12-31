@@ -5,7 +5,7 @@ export const speeds = [140, 300, 550, 900],
 export function create(mode = "solo") {
   return {
     mode,
-    army: pool(),
+    army: pool(mode === "sanctum" ? limit * 2 : limit),
     count: 0,
     allies: 0,
     age: 0,
@@ -14,7 +14,6 @@ export function create(mode = "solo") {
     shake: 0,
     haste: 0,
     rival: 1000,
-    rage: false,
     phase: "build",
     wave: 1,
     left: 400,
@@ -104,10 +103,13 @@ export function act(s, key, arg, cell) {
 }
 export function tick(s) {
   if (s.phase === "lost") return;
-  s.minted += s.miners * rates[s.speed - 1];
-  s.gold = s.minted / 80;
+  mine(s);
   if (s.phase === "battle") combat(s);
   else if (--s.left === 0) deploy(s);
+}
+export function mine(s) {
+  s.minted += s.miners * rates[s.speed - 1];
+  s.gold = s.minted / 80;
 }
 export const names = [
   "Thrall Servant",
@@ -179,7 +181,7 @@ export const waves = [
   "Radiant Legion",
 ];
 export const limit = 256;
-function pool() {
+function pool(capacity) {
   const a = {};
   for (const field of [
     "x",
@@ -211,7 +213,7 @@ function pool() {
     "dash",
     "summoned",
   ])
-    a[field] = new Float32Array(limit);
+    a[field] = new Float32Array(capacity);
   return a;
 }
 function place(s, k, x, z, hp, power, period, range, pace, rank = 0, boss = 0) {
@@ -263,7 +265,6 @@ function human(s, k, scale, boss = 0) {
 function deploy(s) {
   s.phase = "battle";
   s.count = s.age = s.bounty = s.haste = s.shake = 0;
-  s.rage = false;
   const a = s.army;
   for (const col of Object.values(a)) col.fill(0);
   for (let i = 0; i < 60; i++)
@@ -366,8 +367,9 @@ function hurt(s, i, j, power, counter = false) {
       heal(a, low, hit * (a.rank[i] ? 0.55 : 0.38));
     }
     if (a.hp[j] <= 0) {
-      s.kills++;
-      if (!a.summoned[j]) s.bounty += a.boss[j] ? 35 : 6;
+      const credit = s.owners ? s.owners[i] : s;
+      credit.kills++;
+      if (!a.summoned[j]) credit.bounty += a.boss[j] ? 35 : 6;
       if (a.boss[j] || v === 23) s.haste = 100;
     }
   }
@@ -376,14 +378,14 @@ function hurt(s, i, j, power, counter = false) {
     a.hp[j] = Math.max(1, a.hp[j]);
     a.mist[j] = 45;
   }
-  if (v === 25 && !s.rage && a.hp[j] <= a.max[j] * 0.5) {
-    s.rage = true;
+  if (v === 25 && !a.spent[j] && a.hp[j] <= a.max[j] * 0.5) {
+    a.spent[j] = 1;
     a.power[j] *= 1.55;
     a.period[j] = 13;
     s.shake = 8;
   }
 }
-function combat(s) {
+export function combat(s, grouped = false) {
   const a = s.army;
   s.age++;
   if (s.shake) s.shake--;
@@ -424,6 +426,11 @@ function combat(s) {
         a.z[i] += a.pace[i];
         a.facing[i] = Math.PI;
         if (a.z[i] >= 5.65) {
+          if (s.leaks) {
+            s.leaks.push({ i, hp: a.hp[i] });
+            a.hp[i] = 0;
+            continue;
+          }
           s.heart = Math.max(
             0,
             s.heart - Math.ceil(a.power[i] * (a.boss[i] ? 7 : 3) * (1 - 0.1 * s.ward)),
@@ -473,6 +480,10 @@ function combat(s) {
         a.x[i] = Math.max(-2.85, Math.min(2.85, a.x[i] + (a.x[i] < a.x[b] ? -0.045 : 0.045)));
   }
   for (let i = s.allies; i < s.count; i++) if (a.hp[i] > 0) return;
+  if (grouped) return true;
+  payout(s);
+}
+export function payout(s) {
   s.paid = s.bounty + 44 + 10 * s.wave + s.income;
   s.essence += s.paid;
   s.phase = "build";

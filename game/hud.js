@@ -1,6 +1,9 @@
 import { fit, box, clearWidth } from "lib/boxes/fit";
 import { options } from "./orders.js";
+import { modes, panel as matchPanel, status, dock, hint } from "./duelHud.js";
 import { names, evolved, waves, rates, curses } from "./court.js";
+let pendingMode = "",preview=-1,locked=0;
+const ring="cdn/value.3d0a232127050a4c3a992dcdb5bbbe6596fe055d19af20ecfae95b789eefd575.png",atlas="cdn/value.7fe6ffbf09edb59890298d03c3b45d7fcd808b406e53e1f52f37e427369ed89a.png";
 const items = new Map();
 const gold = "#f0ca83",
   ivory = "#fff1d7",
@@ -81,7 +84,68 @@ export function hud(s, ui) {
   const bw = Math.min(187, (w - 42) * 0.5),
     titleY = h * (low ? 0.16 : 0.195),
     ts = Math.min(80, w * 0.117, h * 0.123);
-  if (!ui.started || s.phase === "lost") {
+  const duel = ui.duel, controls = { line, btn, w, h };
+  if (duel && duel.screen !== "play") {
+    op = matchPanel(duel, controls);
+  } else if(!ui.started && pendingMode){
+    const wide=w>h*1.05, dim=Math.min(wide?w/2:w,wide?h*.96:h*.51,540),
+      mx=wide?cx-dim*.49:cx, rx=wide?cx+dim*.49:cx,
+      cy=wide?h*.54:h*.292, radius=dim*.346, side=dim*.88,
+      panelW=Math.min(wide?w*.49:w*.96,dim*1.19,580),
+      base=wide?h*.095:h*.51, unit=(h-base-12)/600;
+    const image=(j)=>`background:url('${atlas}') ${j%6*20}% ${j>=6?100:0}% / 600% 200% no-repeat;`;
+    const hot='&:active{filter:brightness(1.35);transform:scale(.96)}';
+    line('night','',cx,h/2,canvas.width*2,canvas.height*2,1,'background:#100b1b;');
+    line('violet','',mx,cy,dim*1.9,dim*1.9,1,'background:radial-gradient(#5c3374, #2b1a45 30%, transparent 68%);');
+    line('rule','',cx,h*.074,w*.9,1,1,'background:#aa7555;');
+    line('orbitTitle',(w<420?'CLASS ORBIT':pendingMode.toUpperCase()+'   ◆   CLASS ORBIT'),cx+17,Math.max(24,h*.038),w-144,32,Math.min(16,w*.037),`color:${gold};letter-spacing:1.5px;`);
+    line('index','1/9',w-26,h*.038,46,32,13,`color:${gold};`);
+    line('orbitBackFace','‹ Back',46,Math.max(25,h*.038),80,32,16,`z-index:13;background:#361932;border:1px solid #c38c60;border-radius:9px;color:${gold};`);
+    if(line('orbitBack','',46,Math.max(25,h*.038),80,44,1,'z-index:14;',true))pendingMode='';
+    line('circle','',mx,cy,side,side,1,`background:url('${ring}') center/100% 100%;`);
+    for(let i=0;i<9;i++){
+      const t=i*Math.PI*2/9,x=mx+radius*Math.sin(t),y=cy-radius*Math.cos(t),sz=Math.max(40,.145*dim);
+      if(line('seal'+i,'',x,y,sz,sz,1,'border-radius:50%;'+(i?'':'box-shadow:0 0 16px #ffc25b80;')+hot,true)){
+        preview=-1;locked=i?time.now+1.25:0;
+      }
+    }
+    const focus=preview<0?11:preview, fh=dim*.36;
+    line('focus','',mx,cy,fh*320/220,fh,1,image(focus)+'animation:floatCourt 3s ease-in-out infinite alternate;@keyframes floatCourt{from{transform:translateY(-3px)}to{transform:translateY(3px)}}');
+    if(locked>time.now)line('locked','Class locked',mx,cy,dim*.5,39,15,panel+type);
+    const row=(n)=>base+unit*n;
+    line('className','Vampire Court',rx,row(39),panelW,unit*75,Math.min(panelW*.086,unit*55),type);
+    line('bonus','',rx,row(148),panelW*.96,unit*119,1,'background:#371328;border:1px solid #ac5262;border-radius:9px;');
+    line('life','♦   PASSIVE   /   LIFESTEAL',rx,row(126),panelW,unit*48,Math.min(17,panelW*.039,unit*25),'color:#ff91aa;letter-spacing:1px;');
+    line('heal','Heal for 15% of damage dealt.',rx,row(171),panelW,unit*50,Math.min(panelW*.052,unit*32),type);
+    for(let i=0;i<6;i++){
+      const x=rx+panelW*.323*(i%3-1),y=row(278+129*Math.floor(i/3)),uh=Math.min(unit*104,panelW*.207);
+      if(line('summon'+i,'',x,y,uh*320/220,uh,1,image(i)+(preview===i?'border-bottom:2px solid #ffba73;':'')+hot,true)){preview=preview===i?-1:i;locked=0}
+      line('caption'+i,['Thrall','Stalker','Duelist','Acolyte','Baron','Patriarch'][i],x,y+unit*71,panelW*.32,unit*40,Math.min(19,unit*26,panelW*.047),type+(preview===i?'color:#ffc06e;':''));
+    }
+    if(line('orbitConfirm','Choose Vampire Court   ›',rx,row(549),panelW*.96,Math.max(44,unit*89),Math.min(panelW*.062,unit*38),type+'z-index:12;background:linear-gradient(#b82a42,#650f21);border:2px solid #edb269;border-radius:9px;box-shadow:inset 0 0 0 3px #581827,0 4px 8px #08030a;text-shadow:0 2px 3px #310710;'+hot,true)){
+      op={action:pendingMode};pendingMode='';
+    }
+  }else if(!ui.started){
+
+    const full=canvas.width, high=canvas.height, wide=full>high*1.36;
+    const mid=wide?w*.255:cx,span=wide?w*.48:w,sz=Math.min(span*.119,h*.114,105),ty=h*(wide?.34:.167);
+    const ph=Math.min(high*(wide?.96:.58),full*(wide?.56:.94)),pw=ph*1024/533,px=wide?full*.736:full*.5,py=high*(wide?.51:.516);
+    line('cave','',cx,h/2,full*2,high*2,1,`background:linear-gradient(#130f15fa,#281815be,#100c14fa),url('cdn/value.b75ca0954bb5f47e2b47b6b6edbee1893ed93b7e863d9add59f47789ffa6fdef.webp') center/cover;`);
+    line('miner','',px-.09*pw-area[0],py-area[1],pw,ph,1,`background:url('cdn/value.f01f51fe48dda90a5561ad1df98ada37197ee5a1aa5ee0fd5b197f2f4904948b.webp') center/100% 100%;`);
+    line('spark','',px+.057*pw-area[0],py-.364*ph-area[1],ph*.45,ph*.45,1,`background:radial-gradient(#ffe79388,transparent 68%);animation:glimmer 2s ease-in-out infinite alternate;@keyframes glimmer{from{opacity:.25}to{opacity:.94}}`);
+    const stamp=`color:#efd19a;letter-spacing:2px;text-shadow:0 2px 5px black;`;
+    line('name','GLOOMSPIRE',mid,ty,span,sz*1.25,sz,`${type}color:#ffedc8;text-shadow:0 2px 0 #956743,0 4px 0 #462119,0 6px 11px black;`);
+    line('genre','TOWER  ◆  DEFENSE',mid,ty+sz*.75,span,24,Math.max(10,sz*.21),type+stamp);
+    let width=Math.min(238,(span-42)/2),y=wide?h*.72:h*.868;
+    const chosen = modes(controls, mid, y, width);
+    if (chosen) { pendingMode = chosen; preview = -1; locked = 0; }
+    for(let i=0;i<2;i++){
+      let id=i?'reflex':'solo';
+      if(line('home'+id,i?'Reflex   ›':'Solo   ›',mid+(i-.5)*(width+12),y,width,Math.min(65,Math.max(45,h*.083)),Math.min(20,width*.106),`background:linear-gradient(${i?'#32374b,#131421 72%,#1c1b2a':'#bd253b,#791022 78%,#981e2d'});border:2px solid ${i?'#75665d':'#c68351'};border-radius:10px;box-shadow:inset 0 0 0 2px #1409159c,inset 0 0 0 3px #ffd79252,0 4px 0 #090610,0 7px 15px #0009;text-shadow:0 2px 3px #160915;font-weight:800;&:active{transform:translateY(2px);filter:brightness(1.25)}`,true)){pendingMode=id;preview=-1;locked=0;}
+    }
+    line('explain','Solo sends curses to a rival.\nReflex sends them back at you.',mid,wide?h*.89:h*.954,span-30,42,Math.min(15,Math.max(11,span*.025)),`text-align:center;text-shadow:0 2px 4px black;`);
+  } else if (s.phase === 'lost') {
+
     const lost = s.phase === "lost";
     label(
       "kicker",
@@ -144,7 +208,10 @@ export function hud(s, ui) {
       compact ? 12 : 15,
       "background:#0f1222dc;border-radius:4px;",
     );
-    if (build) {
+    if (duel && tile < 0 && !drawer) op = status(duel, controls);
+    if (duel && duel.mine !== duel.watch) {
+      // A scouted court is read-only. The lane return button owns the dock.
+    } else if (build) {
       const i = tile < 0 ? -1 : s.grid[tile] - 1;
       const title = drawer
         ? s.mode === "reflex"
@@ -157,12 +224,12 @@ export function hud(s, ui) {
           : i < 0
             ? "Summon  ·  Row " + (1 + Math.floor(tile / 6))
             : (s.up[i] ? evolved : names)[s.tier[i]];
-      const rows = options(s, tile, drawer),
+      const rows = duel ? dock(s, tile, drawer) : options(s, tile, drawer),
         two = compact && rows.length === 6;
       const unit = Math.min(142, (w - 10) / (two ? 3 : rows.length)),
         bottom = h - (low ? 28 : 34),
         level = bottom - (two ? 55 : 0);
-      const help = ui.notice || title;
+      const help = ui.notice || (duel ? hint(duel, drawer, title) : title);
       line(
         "hint",
         help,
@@ -191,7 +258,7 @@ export function hud(s, ui) {
       }
       if (tile >= 0 || drawer) {
         if (btn("close", "Back", w - 37, 93, 66)) op = { action: "close" };
-      } else {
+      } else if (!duel) {
         if (btn("guide", "Guide", 38, 93, 68)) op = { action: "guide" };
         if (
           s.ward < 3 &&
@@ -221,7 +288,7 @@ export function hud(s, ui) {
           : s.mode === "reflex"
             ? "Reflex   ·   Survive your own curses"
             : "Guard the Elder Heart";
-      line("engaged", note, cx, h - 32, Math.min(w - 10, 400), 40, 14, panel);
+      line("engaged", duel?.center ? "Center Sanctum" : note, cx, h - 32, Math.min(w - 10, 400), 40, 14, panel);
     }
     if (ui.guide) {
       const gh = Math.min(324, h - 10),

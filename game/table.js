@@ -3,6 +3,9 @@ import { view, pick, focus } from "./view.js";
 import { buffers } from "./host.js";
 import "./yard.js";
 import { hud } from "./hud.js";
+import { connectView, command } from "./duelView.js";
+const link = {};
+let duel = null;
 const cameraRig = spawn({
   camera: 0,
   at: [1, 0, 16, 12],
@@ -24,6 +27,7 @@ function paint(alpha) {
   let n = 0;
   const data = buffers.dolls;
   function doll(x, y, z, k, rank, yaw, hp, walking, swing, hit, mist, tx, tz) {
+    if (n >= data.length / 16) return;
     const offset = n++ * 16;
     data[offset] = x;
     data[offset + 1] = y;
@@ -53,13 +57,14 @@ function paint(alpha) {
     if (mist)
       for (let j = 1; j < 7 && n < 260; j++) {
         data.copyWithin(n * 16, offset, offset + 16);
+        data[n * 16 + 4] = 36;
         data[n * 16 + 15] = j * 0.898;
         n++;
       }
   }
   if (!started) {
     for (let i = 0; i < 6; i++)
-      doll(((i % 3) - 1) * 1.47, 0, Math.floor(i / 3) * 1.6 - 1, i, 0, 3.45, -1, 0, 0, 0, 0, 0, 0);
+      doll([-1.7,-.12,1.45,-1.96,1.72,-.16][i], 0, [-1.58,-1.76,-1.58,.32,.32,3.04][i], i, 0, 2.97, -1, 0, 0, 0, 0, 0, 0);
   } else if (s.phase === "build") {
     for (let i = 0; i < 60; i++)
       if (s.grid[i] === i + 1) {
@@ -82,8 +87,8 @@ function paint(alpha) {
         );
       }
   } else {
-    const a = s.army;
-    for (let i = 0; i < s.count; i++)
+    const scene = duel?.center || s, a = scene.army;
+    for (let i = 0; i < scene.count; i++)
       if (a.hp[i] > 0) {
         const dx = a.x[i] - a.px[i],
           dz = a.z[i] - a.pz[i];
@@ -143,6 +148,7 @@ function input(v, dt) {
   pop -= dt;
   const op = hud(s, {
     started,
+    duel,
     tile: selected,
     drawer,
     guide,
@@ -151,14 +157,30 @@ function input(v, dt) {
     gain,
   });
   surface.style =
-    started && !guide && s.phase === "build"
+    started && !guide && s.phase === "build" && (!duel || duel.writable)
       ? "position:absolute;top:0;left:0;width:100%;height:100%;z-index:-1;"
       : "display:none";
   const tap = surface.press.pressed;
   if (op) {
     const key = op.action;
     ttl = 0;
+    if (key === "1v1" || key === "2v2" || (duel && key !== "drawer" && key !== "close")) {
+      if (!command(link, key, op.arg, selected)) {
+        message("Waiting for order confirmation");
+        return;
+      }
+      if (key === "leave") {
+        duel = null;
+        s = create();
+        started = false;
+      }
+      selected = -1;
+      drawer = guide = false;
+      pop = elapsed = 0;
+      return;
+    }
     if (key === "solo" || key === "reflex") {
+      if (link.size) command(link, "leave");
       s = create(key);
       started = true;
       selected = -1;
@@ -207,29 +229,47 @@ function input(v, dt) {
     selected = -1;
     drawer = false;
     if (key === "curse") message("Curse queued   ·   +" + s.income + " E per wave");
-  } else if (tap && started && !guide && s.phase === "build") {
+  } else if (tap && started && !guide && s.phase === "build" && (!duel || duel.writable)) {
     const i = pick(v, pointer.x, pointer.y);
     selected = selected === i ? -1 : i;
     ttl = 0;
     drawer = false;
   }
 }
+function syncCourt() {
+  let state, self;
+  for (const t of having("arena")) state = t.arena;
+  for (const t of having("duelist", "player")) if (t.player === me) self = t;
+  const old = duel, turn = link.turn;
+  duel = connectView(link, self, state, room.name);
+  if (!duel && !old) return;
+  if (!duel || !old || turn !== link.turn || duel.screen !== old.screen) {
+    drawer = guide = false;
+    selected = -1;
+    pop = ttl = elapsed = 0;
+    s = create();
+  }
+  started = !!duel;
+  if (duel?.lane) s = duel.lane;
+}
 export function step(dt) {
   clock += dt;
+  syncCourt();
   const w = canvas.width,
     h = canvas.height,
-    v = view(w, h, 62, w < 560 ? 149 : 98);
+    v = view(w, h, duel ? 124 : 62, w < 560 ? 149 : 98);
   input(v, dt);
   if (!started) {
-    v.scale *= 1.39;
+    v.scale *= 1.5; v.pitch=.69;
     v.cy = h * 0.51;
   }
   if (s.phase === "battle" && !me?.reduceMotion) {
     let near = 6,
       far = -6;
-    for (let i = 0; i < s.count; i++)
-      if (s.army.hp[i] > 0) {
-        const z = Math.max(-7, s.army.z[i]);
+    const scene = duel?.center || s;
+    for (let i = 0; i < scene.count; i++)
+      if (scene.army.hp[i] > 0) {
+        const z = Math.max(-7, scene.army.z[i]);
         near = Math.min(near, z);
         far = Math.max(far, z);
       }
@@ -251,7 +291,7 @@ export function step(dt) {
   cameraRig.rotation = [-v.pitch, v.yaw, 0];
   cameraRig.size = [w / v.scale, h / v.scale, 100];
   floor.yard.chosen = selected + 1;
-  if (started && !guide) {
+  if (started && !guide && !duel) {
     elapsed += dt;
     while (elapsed >= 0.05) {
       const phase = s.phase,
@@ -273,5 +313,5 @@ export function step(dt) {
       }
     }
   }
-  paint(elapsed * 20);
+  paint(duel ? duel.a.fraction : elapsed * 20);
 }

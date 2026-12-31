@@ -26,3 +26,15 @@ test("batch vertices align to four vec4 columns and all six mantles are tagged",
   for (let j = 0; j < 6; j++) assert.ok(tags.has(20 + j));
   assert.ok(tags.has(26));
 });
+import { readFileSync } from 'node:fs';
+import { figure } from '../figures.js';
+test('every miniature fits its shader slice, including the mist bat',()=>{
+ const source=readFileSync(new URL('../host.js',import.meta.url),'utf8');
+ const offsets=source.match(/array<u32,44>\(([^)]+)\)/)[1].split(',').map(x=>parseInt(x));
+ const cap=Number(source.match(/vertexCount\s*=\s*(\d+)/)[1]);
+ let total=0;
+ for(let k=0;k<43;k++){
+   const n=bake(m=>figure(m,k)).length/16;
+   assert.ok(n<=cap && n>0);total+=n;assert.equal(total,offsets[k+1]);
+ }
+});
