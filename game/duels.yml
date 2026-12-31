@@ -1,5 +1,9 @@
 contestant:
   per: player
   duelist: {}
+  pickaxe: {}
+  mineKeys: {}
 tribunal:
   arena: {}
+underground:
+  foreman: {}

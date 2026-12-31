@@ -1,7 +1,12 @@
+import {sculpt as pack} from "./lycans.js";
+import {sculpt as foundry} from "./gargoyles.js";
 // Gothic woodcuts. Local front -Z; positive Y. Each character has an independent mesh slice.
-export function regiment(m){for(let k=0;k<43;k++)figure(m,k)}
+export function regiment(m){for(let k=0;k<67;k++)figure(m,k)}
 export function figure(m,k){
- const up=k>=37;if(up)k-=37;
+ // 43..54 Pack, 55..66 Foundry. Six summons then six evolutions.
+ const faction=k<43?0:k<55?1:2;
+ const up=faction?(k-43)%12>=6:k>=37;
+ if(faction) k=(k-43)%6; else if(up) k-=37;
  const ink=0x19142e,red=0xd71b49,wine=0x740e39,gold=0xffb639,bone=0xffedce,steel=0x9abddd,black=0x272038,wood=0x904732,ice=0x58f6ff,fire=0xff5619,leaf=0x8ac647,pink=0xff3178,
  v=k<6,g=k===35,bat=k===36,dog=[27,29].includes(k),horse=k===14,ghost=k===30,monster=[5,31,33].includes(k),wing=[5,26,31,36].includes(k),heavy=[4,11,15,22,23,25,33,34].includes(k),magic=[3,13,18,20,30].includes(k),
  cloth=[red,0x472880,0x921642,0xf33060,0x592052,wine,0xbd7439,fire,0x167589,wood,black,0x294898,0x538da6,bone,0x138d83,0x2461ae,wood,ink,0x7655dc,0x772d1c,bone,0x943d26,steel,0x3150bd,0x1e6386,bone,gold,black,0x679785,0x734159,0x379299,0x636582,red,0x75517d,ink,wood,black][k],
@@ -14,7 +19,7 @@ export function figure(m,k){
  function oval(c,x,y,z,w,h=w,d=w,l=0,n=8){loft(c,[-1,-.68,0,.68,1].map(a=>[y+h*a,x,z,w*Math.sqrt(1-a*a),d*Math.sqrt(1-a*a)]),n,l)}
  function rod(c,a,d,r,s=r,l=0,n=6){let [x,y,z]=d.map((v,i)=>v-a[i]),h=Math.hypot(x,y,z)||1,t=Math.hypot(x,z),u=t?[z/t,0,-x/t]:[1,0,0],w=[y*u[2]/h,(z*u[0]-x*u[2])/h,-y*u[0]/h];function p(o,r,i){let q=i*6.283185/n;return o.map((v,j)=>v+r*(Math.cos(q)*u[j]+Math.sin(q)*w[j]))}for(let i=0;i<n;i++){let A=p(a,r,i),B=p(a,r,i+1),C=p(d,s,i+1),D=p(d,s,i);quad(c,A,B,C,D,l);tri(c,a,B,A,l);tri(c,d,D,C,l)}}
  const sides=[-1,1],Y=g?.55:monster?.88:magic?1.01:k===1?.72:.89,Z=g?-.18:monster?-.21:-.08,W=heavy?.315:magic?.165:.214;
- if(g){prospector({rod,loft,oval,tri,quad,pose:i=>b=i});for(const [p,f,c,j,e] of queue){let len=Math.hypot(...f)||1;m.vertex(...p,...f.map(x=>x/len),(c>>16)/255,(c>>8&255)/255,(c&255)/255,Math.min(1,.56+p[1]*.65),55,j,e)}}else if(v){portrait(k,up,{rod,loft,oval,tri,quad,pose:i=>b=i})}else{
+ if(g){prospector({rod,loft,oval,tri,quad,pose:i=>b=i});for(const [p,f,c,j,e] of queue){let len=Math.hypot(...f)||1;m.vertex(...p,...f.map(x=>x/len),(c>>16)/255,(c>>8&255)/255,(c&255)/255,Math.min(1,.56+p[1]*.65),55,j,e)}}else if(faction){(faction===1?pack:foundry)(k,up,{rod,loft,oval,tri,quad,pose:i=>b=i})}else if(v){portrait(k,up,{rod,loft,oval,tri,quad,pose:i=>b=i})}else{
  if(wing)for(let s of sides){b=3;let root=[s*.1,bat?.18:.65,.12],el=[s*.62,1.22,.14],tip=[s*1.07,1.04,.43];let last=root;for(let p of [el,tip,[s*.76,.69,.45],[s*.78,.42,.59],[s*.46,.49,.43],[s*.33,.22,.43],root]){tri(k===31?cloth:wine,el,last,p);rod(ink,last,p,.024);last=p}}
  b=0;
  if(k===16||k===17){let ram=k===16;rod(ram?wood:ink,[0,.48,.47],[0,ram?.48:.81,-.48],.25,.22);for(let s of sides){rod(wood,[s*.31,.26,0],[s*.19,.26,0],.26);rod(gold,[s*.33,.26,0],[s*.31,.26,0],.074)}rod(gold,[0,ram?.48:.81,-.45],[0,ram?.48:.85,-.56],.26);if(!ram)rod(ink,[0,.85,-.56],[0,.85,-.58],.18);else oval(steel,0,.48,-.61,.19,.17,.22)}

@@ -1,7 +1,10 @@
+import { tileX, tileZ } from "./board.js";
 import { create, act, tick } from "./court.js";
 import { view, pick, focus } from "./view.js";
 import { buffers } from "./host.js";
 import "./yard.js";
+import * as shifts from "./mineClient.js";
+import * as mineRules from "./mineRules.js";
 import { hud } from "./hud.js";
 import { connectView, command } from "./duelView.js";
 import * as profiles from "./progression.js";
@@ -9,10 +12,14 @@ import * as accrual from "./accrual.js";
 import { packChoice, readChoice } from "./duelist.js";
 const link = {};
 const pendingCancels = new WeakMap();
+// The last screen isn't ownership evidence. Keep individual bindings through
+// room hops, missing records and results replayed after Cancel.
+const matchOwners = new Map();
+const receiptCaches = new WeakMap();
 const pendingLocals = new WeakMap();
 let owner, homeRoom, selfRecord;
 let localRun = null, receipts = {};
-let duel = null;
+let duel = null, pit = null, hall;
 const cameraRig = spawn({
   camera: 0,
   at: [1, 0, 16, 12],
@@ -20,7 +27,7 @@ const cameraRig = spawn({
   rotation: [-0.88, 0.23, 0],
 });
 const stage = spawn({ at: [1, 0, 0, 0], host: { count: 0, split: 0 } });
-const floor = spawn({ at: [1, 0, 0, 0], yard: { chosen: 0 } });
+const floor = spawn({ at: [1, 0, 0, 0], yard: { chosen: 0, realm: 0 } });
 let s = create(),
   started = false,
   selected = -1,
@@ -33,7 +40,7 @@ on("gpu", () => {
 function paint(alpha) {
   let n = 0;
   const data = buffers.dolls;
-  function doll(x, y, z, k, rank, yaw, hp, walking, swing, hit, mist, tx, tz, source = 0) {
+  function doll(x, y, z, k, rank, yaw, hp, walking, swing, hit, mist, tx, tz, source = 0, empowered = false) {
     if (n >= data.length / 16) return;
     const offset = n++ * 16;
     data[offset] = x;
@@ -60,7 +67,7 @@ function paint(alpha) {
     data[offset + 12] = tx;
     data[offset + 13] = source;
     data[offset + 14] = tz;
-    data[offset + 15] = 0;
+    data[offset + 15] = empowered ? -1 : 0;
     if (mist)
       for (let j = 1; j < 7 && n < 260; j++) {
         data.copyWithin(n * 16, offset, offset + 16);
@@ -73,17 +80,17 @@ function paint(alpha) {
     for (let i = 0; i < 6; i++)
       doll([-1.7,-.12,1.45,-1.96,1.72,-.16][i], 0, [-1.58,-1.76,-1.58,.32,.32,3.04][i], i, 0, 2.97, -1, 0, 0, 0, 0, 0, 0);
   } else if (s.phase === "build") {
-    for (let i = 0; i < 60; i++)
+    for (let i = 0; i < s.grid.length; i++)
       if (s.grid[i] === i + 1) {
         const t = s.tier[i],
           o = t === 5 ? 0.5 : 0;
         doll(
-          (i % 6) - 2.5 + o,
+          tileX(i, o),
           0,
-          Math.floor(i / 6) - 4.5 + o,
+          tileZ(i, o),
           t,
           s.up[i],
-          0,
+          (s.picks[t] === 1 || s.picks[t] === 2) ? 2.87 : 0,
           -1,
           0,
           0,
@@ -115,6 +122,7 @@ function paint(alpha) {
           a.strikeX[i],
           a.strikeZ[i],
           i < scene.allies ? a.source[i] : 0,
+          a.feral[i] || (a.faction[i] === 2 && a.clock[i] <= 80),
         );
       }
   }
@@ -174,11 +182,13 @@ function input(v, dt) {
   ttl -= dt;
   pop -= dt;
   const op = hud(s, {
+    mine: pit?.view,
     started,
     profile: selfRecord?.duelist,
     owner,
     duel,
     connecting: !duel && link.size,
+    connectingClass: link.size ? readChoice(link.choice)?.builder : undefined,
     tile: selected,
     drawer,
     guide,
@@ -190,11 +200,33 @@ function input(v, dt) {
     started && !guide && s.phase === "build" && (!duel || duel.writable)
       ? "position:absolute;top:0;left:0;width:100%;height:100%;z-index:-1;"
       : "display:none";
+  if (pit) {
+    pit = shifts.input(pit, selfRecord, me, hall, op?.action === "mine" ? op.arg : 0, op?.blocked);
+    return;
+  }
   const tap = surface.press.pressed;
   if (op) {
     const key = op.action;
     ttl = 0;
+    if (key === "summon" && op.reason) { message(op.reason); return; }
     const p = selfRecord?.duelist;
+    if (key === "goblin") {
+      if (!p || duel || link.size || (started && !accrual.canRetry(s, selfRecord, me))) return;
+      // Local courts have no replay after a cold reload. Retire only those
+      // stale tickets, never an outstanding multiplayer result.
+      if (!started && !localRun && hall?.code && (p.runMode === 1 || p.runMode === 2)) {
+        profiles.settle(p, me, { player: me, id: p.runId, mode: p.runMode === 1 ? "solo" : "reflex" }, { outcome: "quit" });
+      }
+      pit = shifts.enter(selfRecord, me, hall);
+      if (pit) {
+        localRun = null;
+        s = create();
+        selected = -1;
+        guide = drawer = started = false;
+        elapsed = pop = 0;
+      }
+      return;
+    }
     if (key === "promote") {
       if (p && !started && !link.size) profiles.promote(p);
       return;
@@ -303,6 +335,7 @@ function syncCourt() {
     localRun = null;
     owner = me;
     homeRoom = room.name;
+    pit = null;
     for (const key of Object.keys(link)) delete link[key];
     duel = null;
     started = guide = drawer = false;
@@ -310,18 +343,25 @@ function syncCourt() {
     pop = ttl = elapsed = 0;
     s = create();
   }
-  // A copied profile is a missing owner for this launch, not a new client.
-  // Do not let it rebind the view, consume Cancel or collect a cold result.
-  const changed = self && receipts.profile && receipts.profile !== self.duelist;
-  // Phase zero is a lobby; it retains the previous match ID but has no launch.
-  if (changed && state?.phase && receipts.code === state.code && receipts.matchId === state.matchId) self = null;
+  const key = state?.phase && state.matchId && state.code ? state.code + ":" + state.matchId : null;
+  const binding = key && matchOwners.get(key);
+  if (self && binding && (binding.player !== me || binding.profile !== self.duelist)) self = null;
+  if (self && link.size && link.profile && link.profile !== self.duelist &&
+      (!state || !state.code || (state.code === link.code && state.phase))) self = null;
   selfRecord = self;
   if (self) {
-    const pending = pendingCancels.get(self.duelist);
-    if (pending && accrual.cancelMatch(self, me, pending)) pendingCancels.delete(self.duelist);
-    const cache = changed ? {} : receipts;
-    accrual.observeMatch(cache, self, me, state);
-    if (cache.profile) receipts = cache;
+    const p = self.duelist;
+    const pending = pendingCancels.get(p);
+    if (pending && accrual.cancelMatch(self, me, pending)) pendingCancels.delete(p);
+    receipts = receiptCaches.get(p) || {};
+    accrual.observeMatch(receipts, self, me, state);
+    if (receipts.profile) {
+      receiptCaches.set(p, receipts);
+      if (key && !binding && receipts.player === me && p.receiptCode === state.code &&
+          p.receiptMatch === state.matchId && p.receiptRun === state.runIds?.[p.receiptSeat - 1]) {
+        matchOwners.set(key, { player: me, profile: p });
+      }
+    }
     if (localRun && localRun.court.phase === "lost") endLocal();
     else settleLocal();
   }
@@ -340,10 +380,24 @@ function syncCourt() {
 export function step(dt) {
   clock += dt;
   syncCourt();
+  if (pit || selfRecord?.pickaxe) {
+    hall = null;
+    for (const t of having("foreman")) hall = t.foreman;
+    if (!duel && !started && (pit || selfRecord?.duelist.runMode === profiles.shiftMode)) {
+      const shafts = [];
+      for (const t of having("shaft")) shafts.push(t.shaft);
+      pit = shifts.sync(pit, selfRecord, me, hall, shafts, mineRules);
+    } else if (duel || started) pit = null;
+  }
   const w = canvas.width,
     h = canvas.height,
     v = view(w, h, duel ? 124 : 62, w < 560 ? 149 : 98);
   input(v, dt);
+  if (pit) {
+    stage.host.count = stage.host.split = 0;
+    floor.yard.chosen = 0;
+    return;
+  }
   if (!started) {
     v.scale *= 1.5; v.pitch=.69;
     v.cy = h * 0.51;
@@ -377,6 +431,7 @@ export function step(dt) {
   cameraRig.rotation = [-v.pitch, v.yaw, 0];
   cameraRig.size = [w / v.scale, h / v.scale, 100];
   floor.yard.chosen = selected + 1;
+  floor.yard.realm = !duel?.lane && link.size ? (readChoice(link.choice)?.builder ?? s.builder) : s.builder;
   if (started && !guide && !duel) {
     elapsed += dt;
     while (elapsed >= 0.05) {

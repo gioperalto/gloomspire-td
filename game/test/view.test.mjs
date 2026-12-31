@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { view, pick } from "../view.js";
-test("project and pick all 60 tiles on phones, landscape and desktop", () => {
+test("project and pick all 40 tiles on phones, landscape and desktop", () => {
   for (const [w, h] of [
     [375, 812],
     [1280, 720],
@@ -9,13 +9,17 @@ test("project and pick all 60 tiles on phones, landscape and desktop", () => {
     [720, 720],
   ]) {
     const v = view(w, h, 58, 114);
-    for (let i = 0; i < 60; i++) {
-      const x = (i % 6) - 2.5,
-        z = Math.floor(i / 6) - 4.5,
+    for (let i = 0; i < 40; i++) {
+      const x = (i % 5 - 2) * 1.2,
+        z = (Math.floor(i / 5) - 3.5) * 1.2,
         u = v.cx + (x * Math.cos(v.yaw) - z * Math.sin(v.yaw)) * v.scale,
         y = v.cy + (x * Math.sin(v.yaw) + z * Math.cos(v.yaw)) * Math.sin(v.pitch) * v.scale;
       assert.ok(u >= 0 && u < w && y > 58 && y < h - 114);
       assert.equal(pick(v, u, y), i);
+      for (const dx of [-.58, .58]) for (const dz of [-.58, .58]) {
+        assert.equal(pick(v, u + (dx*Math.cos(v.yaw)-dz*Math.sin(v.yaw))*v.scale,
+          y + (dx*Math.sin(v.yaw)+dz*Math.cos(v.yaw))*Math.sin(v.pitch)*v.scale), i);
+      }
     }
     assert.equal(pick(v, 0, 0), -1);
   }

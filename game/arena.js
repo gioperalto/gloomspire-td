@@ -1,7 +1,7 @@
 import { slots, seat, actions, lobby, build, battle, result, readChoice } from "./duelist.js";
 import { validBuild } from "./progression.js";
 import { advance, match, order } from "./duel.js";
-import { checkpoint, follow } from "./replay.js";
+import { checkpoint, follow, catchUpBudget } from "./replay.js";
 export { follow };
 export { seat };
 
@@ -13,8 +13,8 @@ export const schema = {
   matchId: "u32", runIds: "u32[4]", active: "u32[4]", cleared: "u32", acted: "u8",
   phase: "u8", wave: "u32", age: "u32",
   version: "u32", base: "u16", fraction: "f32", rejected: "u8",
-  stock: "u32[48]", sends: "u16[24]", tiles: "u16[240]",
-  curseSpent: "u32[4]", graftHp: "u32[240]", graftPower: "u32[240]", feasts: "u32[240]",
+  stock: "u32[48]", sends: "u16[24]", tiles: "u16[160]",
+  curseSpent: "u32[4]", graftHp: "u32[160]", graftPower: "u32[160]", feasts: "u32[160]",
   hearts: "u16[2]", winner: "u8", away: "u32[4]", forfeit: "u8",
 };
 
@@ -96,7 +96,7 @@ function consume(a, p, i) {
   return actions[p.op] || "";
 }
 
-export function referee(a, peers, dt, now, writer) {
+export function referee(a, peers, dt, now, writer, replayBudget = Infinity) {
   if (!a.code) a.code = 1 + Math.floor(Math.random() * 4294967294);
   a.beat = 1 + Math.floor(now * 2);
   if (a.phase === lobby || a.phase === result) {
@@ -165,7 +165,8 @@ export function referee(a, peers, dt, now, writer) {
     return;
   }
   if (interrupted(a, peers)) return;
-  let g = follow(a, writer);
+  let g = follow(a, writer, replayBudget);
+  if (!g) return; // New writer: hold the published clock until fully restored.
   let changed = false;
   if (a.phase === build) {
     for (let i = 0; i < a.size; i++) {
@@ -213,5 +214,5 @@ export function step(t, dt) {
   const peers = [];
   for (const p of having("duelist", "player")) peers.push(p);
   if (!t.replayCache) t.replayCache = {};
-  referee(t.arena, peers, dt, time.now, t.replayCache);
+  referee(t.arena, peers, dt, time.now, t.replayCache, catchUpBudget);
 }

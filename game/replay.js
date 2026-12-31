@@ -1,3 +1,4 @@
+import { cells } from "./board.js";
 import { buildTicks } from "./court.js";
 import { advance, match } from "./duel.js";
 import { battle, build, packChoice } from "./duelist.js";
@@ -16,8 +17,8 @@ export function checkpoint(a, g, cache, afterPayout = false) {
     a.curseSpent[i] = s.curseSpent;
     for (let j = 0; j < fields.length; j++) a.stock[i * 12 + j] = s[fields[j]] || 0;
     for (let j = 0; j < 6; j++) a.sends[i * 6 + j] = s.queued[j];
-    for (let j = 0; j < 60; j++) {
-      const k = i * 60 + j, anchor = s.grid[j];
+    for (let j = 0; j < cells; j++) {
+      const k = i * cells + j, anchor = s.grid[j];
       a.tiles[k] = anchor ? anchor + (s.tier[anchor - 1] + 6 * s.up[anchor - 1]) * 64 : 0;
       a.graftHp[k] = s.graftHp[j];
       a.graftPower[k] = s.graftPower[j];
@@ -46,8 +47,8 @@ function restore(a) {
     s.gold = s.minted / 80;
     g.hearts[i & 1] = s.heart;
     for (let j = 0; j < 6; j++) s.queued[j] = a.sends[i * 6 + j];
-    for (let j = 0; j < 60; j++) {
-      const k = i * 60 + j, code = a.tiles[k];
+    for (let j = 0; j < cells; j++) {
+      const k = i * cells + j, code = a.tiles[k];
       s.graftHp[j] = a.graftHp[k];
       s.graftPower[j] = a.graftPower[k];
       s.feasts[j] = a.feasts[k];
@@ -65,7 +66,10 @@ function tickNumber(g) {
   return (g.phase === "battle" ? buildTicks(g.wave) : 0) + g.age;
 }
 
-export function follow(a, cache) {
+// Live clients and a replacement referee share this work limit. A build
+// only accrues integer income; bound the heavy combat ticks, not menu time.
+export const catchUpBudget = 6;
+export function follow(a, cache, budget = Infinity) {
   if (a.phase !== build && a.phase !== battle) return null;
   const target = a.age + (a.phase === battle ? buildTicks(a.wave) : 0);
   let g = cache.game;
@@ -75,6 +79,10 @@ export function follow(a, cache) {
     cache.version = a.version;
     cache.code = a.code;
   }
-  for (let n = tickNumber(g); n < target; n++) advance(g);
+  const start = tickNumber(g);
+  const limit = Math.min(target, Math.max(start, buildTicks(g.wave)) + budget);
+  for (let n = start; n < limit; n++) advance(g);
+  // Never expose the partial simulation to the HUD or process an order on it.
+  if (limit < target) return null;
   return g;
 }

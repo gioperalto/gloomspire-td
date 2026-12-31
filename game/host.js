@@ -1,11 +1,11 @@
 import {figure} from "./figures.js";
 export const schema = { count: "u16", split: "u16" };
 export const local = true;
-const relief=new Float32Array(219759*16);
+const relief=new Float32Array(359409*16);
 let cursor=relief.length*0,section=relief.length*0,restored=relief.length===0;
 on("gpu",()=>{cursor=0;section=0;restored=false});
 const sink={vertex(x,y,z,nx,ny,nz,r,g,b,ao,part,bone,emit){let i=cursor;cursor+=16;relief[i]=x;relief[i+1]=y;relief[i+2]=z;relief[i+4]=nx;relief[i+5]=ny;relief[i+6]=nz;relief[i+8]=r;relief[i+9]=g;relief[i+10]=b;relief[i+11]=ao;relief[i+12]=part;relief[i+13]=bone;relief[i+14]=emit}};
-on("frame",()=>{if(section>=43){if(!restored){gpu.writeBuffer(relief);restored=true}return}const begin=cursor;figure(sink,section++);gpu.writeBuffer(relief,begin,cursor-begin)});
+on("frame",()=>{if(section>=67){if(!restored){gpu.writeBuffer(relief);restored=true}return}const begin=cursor;figure(sink,section++);gpu.writeBuffer(relief,begin,cursor-begin)});
 // Only the miner exceeds one segment. Its 29,592 vertices divide into
 // three whole-triangle segments, all sharing the same pose and animation.
 export const vertexCount = 9864;
@@ -23,12 +23,18 @@ fn vertex(raw:VertexInput,thing:Thing,slot:u32)->VertexOutput {
  let minerSlot=slot-rowBase;
  let i=rowBase+minerSlot/3u;
  let segmentOffset=(minerSlot%3u)*${vertexCount}u;
- let unit=u32(dolls[i].info.x);let index=select(unit,unit+37u,unit<6u&&dolls[i].info.y>0.);let startIndex=array<u32,44>(0u,6138u,12510u,18507u,23679u,29757u,37455u,41031u,44571u,48063u,51783u,54843u,58803u,62163u,66795u,68769u,73227u,74913u,76599u,81231u,84687u,89709u,93165u,97125u,101157u,104592u,109650u,115254u,117156u,120432u,122478u,126006u,130842u,134058u,137814u,142380u,171972u,174126u,181470u,189336u,196989u,204111u,210855u,219759u);
+ let unit=u32(dolls[i].info.x);
+ let family=u32(dolls[i].aim.y);
+ let wolf=family==1u&&unit<6u;let stone=family==2u&&unit<6u;
+ let evolved=dolls[i].info.y>0.;
+ var index=select(unit,unit+37u,unit<6u&&evolved);
+ if(wolf||stone){index=select(43u,55u,stone)+unit+select(0u,6u,evolved);}
+ let startIndex=array<u32,68>(0u,6138u,12510u,18507u,23679u,29757u,37455u,41031u,44571u,48063u,51783u,54843u,58803u,62163u,66795u,68769u,73227u,74913u,76599u,81231u,84687u,89709u,93165u,97125u,101157u,104592u,109650u,115254u,117156u,120432u,122478u,126006u,130842u,134058u,137814u,142380u,171972u,174126u,181470u,189336u,196989u,204111u,210855u,219759u,223575u,228081u,232929u,238782u,244026u,250068u,254946u,259614u,264714u,270675u,276483u,282633u,287799u,294237u,300891u,305721u,311514u,318732u,325530u,332832u,339918u,345006u,351135u,359409u);
  let j=startIndex[index]+segmentOffset+raw.vertexIndex;if(j>=startIndex[index+1u]){return VertexOutput(dolls[i].pose.xyz,vec3f(0.),vec3f(0.));}
  let v=foundryData[j];
  let d=dolls[i];let k=i32(d.info.x);let layer=i32(v.mark.x);let b=v.mark.y;
  let mine=k==35;let dog=k==27||k==29;let vamp=k<6;let man=!mine&&!dog&&!vamp;
- let ranged=k==9||k==17||k==18||k==30;
+ let ranged=(stone&&k==1)||k==9||k==17||k==18||k==30;
  let crown=k==4||k==5||k==25||d.info.y>0.;
  
  var p=v.at;let t=camera.time;let h=d.pose.w;let origin=d.pose.xyz;
@@ -36,17 +42,17 @@ fn vertex(raw:VertexInput,thing:Thing,slot:u32)->VertexOutput {
  let rot=mat3x3f(vec3f(cs,0.,-sn),vec3f(0.,1.,0.),vec3f(sn,0.,cs));
  let stride=sin(14.*t+f32(i)*1.51)*d.anim.x;
  let swing=sin(d.anim.y*3.14159);
- if(b==4.&&d.aim.w==0.){return VertexOutput(origin+p*h,vec3f(.009,.008,.023),vec3f(p.xz,1.));}
- if(b==8.&&(k==5||k==36)&&d.anim.w>0.&&d.aim.w==0.){return VertexOutput(origin+p*1.46,vec3f(1.,.037,.08),vec3f(p.xz,2.));}
- if((b==5.||b==6.)&&d.info.w>=0.&&d.aim.w==0.){
+ if(b==4.&&d.aim.w<=0.){return VertexOutput(origin+p*h,vec3f(.009,.008,.023),vec3f(p.xz,1.));}
+ if(b==8.&&(k==5||k==36)&&d.anim.w>0.&&d.aim.w<=0.){return VertexOutput(origin+p*1.46,vec3f(1.,.037,.08),vec3f(p.xz,2.));}
+ if((b==5.||b==6.)&&d.info.w>=0.&&d.aim.w<=0.){
  let width=select(1.,d.info.w,b==6.);let offset=(p.x+.5)*width-.5;
  let pt=origin+vec3f(offset*.78,select(1.63,1.82,vamp)+p.y*.082,select(.0,.018,b==6.))*h;
  return VertexOutput(pt,select(vec3f(.016),select(vec3f(1.,.67,.12),vec3f(.96,.04,.19),vamp),b==6.),vec3f(0.));
  }
- if(b==7.&&d.anim.y>0.&&(k==3||ranged)){
+ if(b==7.&&d.anim.y>0.&&((k==3&&!wolf)||ranged)){
  let start=origin+vec3f(0.,.66*h,0.);let end=vec3f(d.aim.x,.49,d.aim.z);
  let u=select(clamp(1.-d.anim.y+p.x*.18,0.,1.),p.x+.5,k==3);
- return VertexOutput(mix(start,end,u)+vec3f(0.,p.y*.087,0.),select(vec3f(1.,.8,.33),vec3f(1.,.025,.13),vamp),vec3f(0.));
+ return VertexOutput(mix(start,end,u)+vec3f(0.,p.y*.087,0.),select(select(vec3f(1.,.8,.33),vec3f(1.,.025,.13),vamp),vec3f(.09,.88,1.),stone),vec3f(0.));
  }
  if(d.anim.w>0.){
  if(k!=36){return VertexOutput(origin,vec3f(0.),vec3f(0.));}
@@ -57,7 +63,11 @@ fn vertex(raw:VertexInput,thing:Thing,slot:u32)->VertexOutput {
  if(abs(b)==1.){p.z+=stride*b*.145;p.y+=max(0.,stride*b)*.1;}
  if(abs(b)==2.){p.z-=stride*b*.044+swing*.17;p.y+=swing*.11;p.x-=swing*b*.066;}
  let cycle=t*(3.+f32(k%5)*.37)+f32(i)*1.65;
- let rush=sin(d.anim.y*3.14159)*select(.15,.3,k==2||dog);
+ let rush=swing*select(select(.15,.3,k==2||dog||wolf),0.,stone&&k==3);
+ if(wolf&&k==1){p.z-=swing*.15;p.y+=.06*abs(stride);}
+ if(stone&&k==1){p.y+=.08+.064*sin(cycle);}
+ if(stone&&k==3&&b==12.){p.y+=.04+.07*sin(cycle)+.14*swing;}
+ if(stone&&k==5){p.y-=.1*swing*max(0.,p.y);}
  if(b==11.&&d.info.y<.5){return VertexOutput(origin,vec3f(0.),vec3f(0.));}
  if(b==12.){p.y+=.049*abs(stride);p.x-=.031*sin(cycle);}
  if(b==10.&&mine){p.y+=.038*abs(stride);p.x+=.026*sin(cycle);}
@@ -69,7 +79,7 @@ fn vertex(raw:VertexInput,thing:Thing,slot:u32)->VertexOutput {
  else{p.z-=rush*max(0.,p.y);p.y*=1.-.089*d.anim.z;}
  if(b==10.&&!dog&&k!=14){let y=p.y-.85;let z=p.z+.09;p.y=.85+y*.89-z*.45;p.z=-.09+z*.89+y*.45;}if(b==3.){p.y+=sin(cycle*1.6)*abs(p.x)*select(.21,.088,vamp);p.z+=cos(cycle*1.6)*abs(p.x)*select(.25,.126,vamp);}
  p.y+=abs(stride)*.055+sin(t*3.+f32(i))*.017;
- p.z-=swing*p.y*.12;
+ if(!stone||k!=3){p.z-=swing*p.y*.12;}
 
  let n=rot*v.facet;let viewDir=normalize(camera.at-origin);
  let fres=pow(clamp(1.-abs(dot(n,viewDir)),0.,1.),2.2);
@@ -105,8 +115,13 @@ fn vertex(raw:VertexInput,thing:Thing,slot:u32)->VertexOutput {
  col+=vec3f(.17,.076,.049)*smoothstep(.54,1.,dot(litN,normalize(vec3f(.93,.31,-.13))));
  }
  col=mix(col,vec3f(.009,.004,.021),smoothstep(.5,.94,fres)*.85);col+=d.anim.z*vec3f(.48,.17,.14);
- // Preserve the original Court models while identifying each tier's source.
- if(vamp && d.aim.y>0.){
+ if(wolf||stone){
+   let facing=faceForward(n,-viewDir,n);
+   let cool=pow(max(0.,dot(facing,normalize(vec3f(.78,.46,-.5)))),3.);
+   let sheen=select(vec3f(.14,.21,.37),vec3f(.12,.38,.54),stone);
+   col+=sheen*cool+v.mark.z*.24*v.enamel.rgb;
+   if(d.aim.w<0.){col+=select(vec3f(1.,.16,.015),vec3f(.056,.5,.82),stone)*(.06+.52*fres+.18*v.mark.z)*(.88+.12*sin(9.*t));}
+ }else if(vamp && d.aim.y>0.){
    let palette=array<vec3f,8>(vec3f(1.),vec3f(1.,.53,.16),vec3f(.4,.69,1.),vec3f(.73,.31,1.),
      vec3f(.36,.88,.31),vec3f(1.,.47,.53),vec3f(.67,.96,1.),vec3f(.14,.85,.74));
    let tint=palette[min(7u,u32(d.aim.y))];

@@ -357,3 +357,37 @@ test("missing owner and malformed persisted IDs fail closed even on matching rec
   }
   assert.equal(rules.settle(p, 12, ticket, loss), 60);
 });
+
+test('banked Goblin XP survives reload, death, and duplicate observations without a wave multiplier', () => {
+  let p = profile(); p.xp=95; p.xpFraction=500000;
+  assert.equal(typeof rules.startShift,'function');
+  const t=rules.startShift(p,7,42);
+  assert.ok(t);
+  assert.equal(rules.creditShift(p,8,t,35),0);
+  assert.equal(rules.creditShift(p,7,{...t,nonce:41},35),0);
+  assert.equal(rules.creditShift(p,7,t,5),5);
+  assert.equal(rules.unlocked(p,3),true);
+  p=reload(p);
+  for (const bad of [5,4,-1,NaN,0.5,2**32]) assert.equal(rules.creditShift(p,7,t,bad),0);
+  assert.equal(rules.creditShift(p,7,t,35,true),30);
+  assert.equal(rules.experience(p),130.5);
+  assert.equal(rules.creditShift(p,7,t,45,true),0);
+  assert.equal(p.runMode,0);
+  const next=rules.startShift(p,7,43);
+  assert.equal(rules.creditShift(p,7,t,70,true),0);
+  assert.equal(rules.creditShift(p,7,next,0,true),0);
+  assert.equal(rules.experience(p),130.5);
+  assert.equal(rules.reward('goblin',{outcome:'win',active:1,waves:20}),0);
+});
+test('a shift cannot trample an active PvP ticket or mint past Prestige', () => {
+  const p=profile(); p.xp=812; p.xpFraction=250000;
+  const t=rules.beginRun(p,1,'2v2');
+  assert.equal(rules.startShift(p,1,1),null);
+  rules.settle(p,1,t,{outcome:'quit'});
+  const mine=rules.startShift(p,1,3);
+  assert.equal(rules.creditShift(p,1,mine,40),.25);
+  assert.equal(rules.creditShift(p,1,mine,60,true),0);
+  assert.equal(rules.promote(p),true);
+  assert.equal(rules.creditShift(p,1,mine,100),0);
+  assert.equal(rules.experience(p),0);
+});

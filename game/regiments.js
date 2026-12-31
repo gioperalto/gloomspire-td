@@ -1,3 +1,4 @@
+import { cellAt, cells, columns, tileX, tileZ } from "./board.js";
 // Original Court chassis for tiers without an override. Rows: HP, power,
 // recovery ticks, reach, world units per second; evolution scales HP and power.
 const court = [
@@ -39,7 +40,7 @@ export function deployUnit(s, cell, place) {
   const t = s.tier[cell], r = s.up[cell], offset = t === 5 ? 0.5 : 0;
   const [hp, power, period, range, speed] = (stats[s.picks[t]] || court)[t];
   const tide = s.builder === 7 ? Math.floor(s.curseSpent / 100) : 0;
-  const i = place(s, t, cell % 6 - 2.5 + offset, Math.floor(cell / 6) - 4.5 + offset,
+  const i = place(s, t, tileX(cell, offset), tileZ(cell, offset),
     hp * (1 + r * 0.85) + s.graftHp[cell] + 90 * s.feasts[cell],
     power * (1 + r * 0.9) * (1 + tide * 0.02) + s.graftPower[cell] + 12 * s.feasts[cell],
     period / (1 + tide * 0.01), range, speed / 20, r);
@@ -48,7 +49,9 @@ export function deployUnit(s, cell, place) {
 }
 
 export function distance(a, i, j) {
-  return Math.hypot(a.x[i] - a.x[j], a.z[i] - a.z[j]);
+  // Bounded board coordinates; avoid scaled hypot in the inner pairing loop.
+  const dx = a.x[i] - a.x[j], dz = a.z[i] - a.z[j];
+  return Math.sqrt(dx * dx + dz * dz);
 }
 
 // One committed swing. Secondary damage never re-enters the attack routine.
@@ -221,10 +224,10 @@ export function dive(s, i, nearest) {
 // Back is +Z. Front-to-back reads the donor before it receives its own graft.
 // Ranged coils inherit attack; the melee line inherits health.
 export function graft(s) {
-  for (let cell = 0; cell < 60; cell++) {
+  for (let cell = 0; cell < cells; cell++) {
     if (s.grid[cell] !== cell + 1) continue;
     const apex = s.tier[cell] === 5;
-    const behind = cell + (apex ? 12 : 6);
+    const behind = cell + columns * (apex ? 2 : 1);
     const anchor = s.grid[behind] || (apex && s.grid[behind + 1]);
     if (!anchor) continue;
     const donor = anchor - 1;
@@ -238,13 +241,13 @@ export function graft(s) {
 }
 
 // Consume one adjacent T1 per apex, in board order. Check both axes to
-// prevent a feast wrapping around the edge of the six-column grid.
+// prevent a feast wrapping around the edge of the grid.
 export function feast(s) {
-  for (let cell = 0; cell < 54; cell++) {
+  for (let cell = 0; cell < cells - columns; cell++) {
     if (s.grid[cell] !== cell + 1 || s.tier[cell] !== 5) continue;
-    for (let j = Math.max(0, cell-7); j <= Math.min(59, cell+14); j++) {
+    for (let j = Math.max(0, cell - columns - 1); j <= Math.min(cells - 1, cell + 2 * columns + 2); j++) {
       if (!s.grid[j] || s.tier[j] !== 0 || s.grid[j] !== j + 1) continue;
-      if (Math.abs(j % 6 - cell % 6 - 0.5) > 1.5) continue;
+      if (Math.abs(j % columns - cell % columns - 0.5) > 1.5) continue;
       s.grid[j] = s.up[j] = s.graftHp[j] = s.graftPower[j] = 0;
       s.used--;
       s.feasts[cell] = Math.min(0xffffffff, s.feasts[cell] + 1);
@@ -254,6 +257,5 @@ export function feast(s) {
 }
 
 function tile(a, i) {
-  const row = Math.floor(a.z[i] + 5), col = Math.floor(a.x[i] + 3);
-  return row < 0 || row >= 10 || col < 0 || col >= 6 ? -1 : row * 6 + col;
+  return cellAt(a.x[i], a.z[i]);
 }

@@ -1,3 +1,4 @@
+import { cells, columns, pitch, tileX, tileZ } from "./board.js";
 // Miniature foundry: loft clipped stone or round sections; bake face normals and foot occlusion.
 export function bake(sculpt) {
   const relief = [];
@@ -8,7 +9,7 @@ export function bake(sculpt) {
   });
   return relief;
 }
-function foundry(m) {
+export function foundry(m) {
   let part = 0,
     bone = 0,
     glow = 0;
@@ -46,7 +47,11 @@ function foundry(m) {
   }
   function loft(c, x, z, rings, n = 8) {
     let prev;
-    for (const [y, w, h = w, dx = 0, dz = 0] of rings) {
+    // Index the mixed-width profiles directly; nested iterator destructuring
+    // intermittently fails on trim id 5 with Bun's JIT enabled.
+    for (let r = 0; r < rings.length; r++) {
+      const row = rings[r], y = row[0], w = row[1];
+      const h = row[2] ?? w, dx = row[3] ?? 0, dz = row[4] ?? 0;
       const ring = [];
       for (let i = 0; i < n; i++) {
         const a = ((i + 0.5) * Math.PI * 2) / n,
@@ -105,26 +110,26 @@ export function courtyard(m) {
     return seed / 2147483647;
   }
   stone(0x101425, 0, -1.32, 0, 7.7, 1.21, 13, 0.19);
-  for (let i = 0; i < 60; i++) {
-    const x = (i % 6) - 2.5,
-      z = Math.floor(i / 6) - 4.5;
+  for (let i = 0; i < cells; i++) {
+    const x = tileX(i),
+      z = tileZ(i);
     tag(i + 1);
     stone(
       [0x56657c, 0x62748b, 0x51667c, 0x62748b][
-        ((i + Math.floor(i / 6)) % 2) + 2 * (rnd() > 0.7 ? 1 : 0)
+        ((i % columns + Math.floor(i / columns)) % 2) + 2 * (rnd() > 0.7 ? 1 : 0)
       ],
       x,
       -0.13,
       z,
-      0.982,
+      pitch - 0.018,
       0.13,
-      0.982,
+      pitch - 0.018,
       0.041,
     );
     tag();
     for (let h = 0; h < 3; h++) {
-      const px = x + (rnd() - 0.5) * 0.78,
-        pz = z + (rnd() > 0.5 ? 0.415 : -0.415);
+      const px = x + (rnd() - 0.5) * 0.78 * pitch,
+        pz = z + (rnd() > 0.5 ? 0.415 : -0.415) * pitch;
       loft(
         h === 1 ? 0x425968 : 0x748579,
         px,
@@ -140,8 +145,8 @@ export function courtyard(m) {
       for (const dz of [-0.42, 0.42])
         loft(
           0xaaa27f,
-          x + dx,
-          z + dz,
+          x + dx * pitch,
+          z + dz * pitch,
           [
             [0.003, 0.022],
             [0.012, 0.014],
@@ -242,6 +247,7 @@ export function courtyard(m) {
     );
   }
   function spire(x, z, y) {
+    if(z < -7) tag(0, 31);
     loft(
       iron,
       x,
@@ -256,7 +262,7 @@ export function courtyard(m) {
     );
     for (let i = 0; i < 8; i++) {
       const a = (i * Math.PI) / 4;
-      tag(0, 0, 0.72);
+      tag(0, z < -7 ? 31 : 0, 0.72);
       loft(
         0xffaf52,
         x + 0.52 * Math.cos(a),
@@ -270,8 +276,10 @@ export function courtyard(m) {
       );
       tag();
     }
+    if(z < -7) tag(0,31);
     spike(0x303757, x, y + 0.2, z, 0.76, 1.85, 8);
     spike(gilt, x, y + 1.87, z, 0.084, 0.59);
+    tag();
   }
   for (const z of [-5.9, 5.9])
     for (let j = -3; j <= 3; j++) stone(0x3b485f, j, -0.14, z, 0.985, 0.12, 1.72, 0.025);

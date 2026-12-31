@@ -1,5 +1,5 @@
-import { beginRun, selected, settle } from "./progression.js";
-import { actions, contact, packChoice, seat, slots, build, battle, result } from "./duelist.js";
+import { beginRun, selected, settle, choose } from "./progression.js";
+import { actions, contact, packChoice, readChoice, seat, slots, build, battle, result } from "./duelist.js";
 
 // Always pass the current native `me`, not a cached player or watched lane.
 function owner(t, me) {
@@ -99,6 +99,7 @@ export function cancelMatch(t, me, request) {
         p.receiptCode !== code || p.receiptSize !== size || p.receiptSeat !== mine + 1) return false;
     settle(p, me, { player: me, id: runId, mode: size === 2 ? "1v1" : "2v2" }, { outcome: "quit" });
   }
+  if (p.readyCode === code && p.readySize === size && p.readySeat === mine + 1) p.readyCode = 0;
   if (p.code === code && p.want === size) contact(p, request, 0);
   return true;
 }
@@ -112,7 +113,7 @@ export function observeMatch(c, t, me, a, quit = false) {
   if (!p || !a || !validId(a.code) || (a.size !== 2 && a.size !== 4)) return 0;
   if (!validId(a.matchId) || (a.phase !== build && a.phase !== battle && a.phase !== result)) return 0;
   // A result can outlive the mailbox, but cannot create a ticket.
-  if (a.phase !== result && (p.code !== a.code || p.want !== a.size)) return 0;
+  const requested = p.code === a.code && p.want === a.size;
   const mine = seat(a, me);
   if (mine < 0) return 0;
   for (let i = mine + 1; i < a.size; i++) if (a[slots[i]] === me) return 0;
@@ -120,6 +121,11 @@ export function observeMatch(c, t, me, a, quit = false) {
   // persistent run can mint, even after other rooms and a cold reload.
   const runId = a.runIds?.[mine];
   if (!validId(runId)) return 0;
+  const packed = a.choices?.[mine];
+  const returning = p.readyCode === a.code && p.readyMatch === a.matchId &&
+    p.readySeat === mine + 1 && p.readySize === a.size && p.readyRun === runId &&
+    p.readyChoice === packed;
+  if (a.phase !== result && !requested && !returning) return 0;
   if (!c.skipped) {
     c.profile = p;
     c.player = me;
@@ -128,7 +134,6 @@ export function observeMatch(c, t, me, a, quit = false) {
   if (c.profile !== p || c.player !== me) return 0;
   c.code = a.code;
   c.matchId = a.matchId;
-  const packed = a.choices?.[mine];
   const mode = a.size === 2 ? "1v1" : "2v2";
   if (a.phase === result || quit) {
     const outcome = a.phase === result ? outcomeFor(a, mine) : "quit";
@@ -142,7 +147,13 @@ export function observeMatch(c, t, me, a, quit = false) {
     return settle(p, me, ticket, { outcome, waves: a.cleared, active: a.active?.[mine] });
   }
   if (runId !== p.runId + 1 || (p.receiptCode === a.code && p.receiptMatch >= a.matchId)) return 0;
-  if (c.skipped.has(a.code + ":" + a.matchId) || choice(p) !== packed) return 0;
+  if (c.skipped.has(a.code + ":" + a.matchId)) return 0;
+  if (choice(p) !== packed) {
+    // Recovery is for this seat's exact unconsumed vote only. Never restore
+    // on a result, a superseded ticket or a now-locked draft.
+    const pinned = returning && readChoice(packed);
+    if (!pinned || !choose(p, pinned.builder, pinned.picks)) return 0;
+  }
   const ticket = beginRun(p, me, mode);
   if (!ticket) return 0;
   c.skipped.clear();

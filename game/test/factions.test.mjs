@@ -42,7 +42,7 @@ function board(builder, units, picks = [], wave = 1) {
   const s = create("reflex", builder, picks);
   s.wave = wave;
   s.essence = 20000;
-  s.cap = 100;
+  s.cap = court.maxSupply;
   for (const [t, cell, rank] of units) {
     assert.ok(act(s, "summon", t, cell));
     if (rank) assert.ok(act(s, "evolve", cell));
@@ -80,6 +80,7 @@ test("Custom keeps Vampire skills without Tithe healing or captain haste", () =>
 test("Deep profits only from completed 100 gold sends; no friendly healing, even from an ally", () => {
   function sent(n, id = 7) {
     const s = board(id, [[0, 2]], [7]);
+    s.cap = court.initialSupply;
     s.gold = 40 + n * 20;
     s.minted = s.gold * 80;
     assert.ok(act(s, "expand"));
@@ -157,7 +158,7 @@ test("Lycan epochs run for 160 ticks, evasion is deterministic, feral cleaves fa
   assert.equal(a.cd[0], 29);
 });
 test("Alpha howl locks nearby allies even on a Custom board and grants drain", () => {
-  const s = board(8, [[5, 0], [0, 2], [0, 59]], [0, 0, 0, 0, 0, 1]);
+  const s = board(8, [[5, 0], [0, 2], [0, 39]], [0, 0, 0, 0, 0, 1]);
   act(s, "ready");
   const a = s.army;
   a.hp[1] = 10;
@@ -328,8 +329,8 @@ test("Gargoyle protector splits front damage; bell stuns its entire row every fo
   }
 });
 test("Flesh front and rear grafts snapshot donor stats once per wave and reset on sale", () => {
-  const s = board(5, [[0, 0], [4, 6], [2, 12], [1, 5]]);
-  const plain = board(8, [[0, 0], [4, 6], [2, 12], [1, 5]], [5, 5, 5, 5, 5, 5]);
+  const s = board(5, [[0, 0], [4, 5], [2, 10], [1, 4]]);
+  const plain = board(8, [[0, 0], [4, 5], [2, 10], [1, 4]], [5, 5, 5, 5, 5, 5]);
   for (const lane of [s, plain]) act(lane, "ready");
   const a = s.army, b = plain.army;
   assert.ok(a.max[0] > b.max[0]);
@@ -337,7 +338,7 @@ test("Flesh front and rear grafts snapshot donor stats once per wave and reset o
   assert.equal(a.max[1], b.max[1]);
   for (const key of ["graftHp", "graftPower", "feasts"]) {
     assert.ok(s[key] instanceof Uint32Array);
-    assert.equal(s[key].length, 60);
+    assert.equal(s[key].length, 40);
   }
   const hp = Math.floor(b.max[2] / 10), power = Math.floor(b.power[3] / 10);
   assert.equal(a.max[0], b.max[0] + hp);
@@ -346,22 +347,22 @@ test("Flesh front and rear grafts snapshot donor stats once per wave and reset o
   assert.equal(s.phase, "build");
   assert.ok(act(s, "ready"));
   assert.equal(s.graftHp[0], 2 * hp);
-  assert.equal(s.graftPower[6], 2 * power);
+  assert.equal(s.graftPower[5], 2 * power);
   ticks(s, 300);
   assert.ok(act(s, "sell", 0));
-  assert.ok(act(s, "sell", 6));
+  assert.ok(act(s, "sell", 5));
   assert.equal(s.graftHp[0], 0);
-  assert.equal(s.graftPower[6], 0);
+  assert.equal(s.graftPower[5], 0);
 });
 test("Flesh apex eats adjacent T1 only, frees supply and carries its growth until sold", () => {
   for (const id of [5, 8]) {
-    const s = board(id, [[5, 0], [0, 2], [0, 5], [1, 8]], [0, 0, 0, 0, 0, 5]);
+    const s = board(id, [[5, 0], [0, 2], [0, 4], [1, 7]], [0, 0, 0, 0, 0, 5]);
     const cash = s.essence;
     act(s, "ready");
     assert.equal(s.feasts[0], 1);
     assert.equal(s.grid[2], 0);
-    assert.equal(s.grid[5], 6);
-    assert.equal(s.grid[8], 9);
+    assert.equal(s.grid[4], 5);
+    assert.equal(s.grid[7], 8);
     assert.equal(s.used, 13);
     assert.equal(s.allies, 3);
     assert.equal(s.essence, cash);
@@ -375,7 +376,7 @@ test("Flesh apex eats adjacent T1 only, frees supply and carries its growth unti
     assert.ok(act(s, "ready"));
     assert.deepEqual([a.max[0], a.power[0]], [hp, power]);
     ticks(s, 250);
-    assert.ok(act(s, "sell", 7));
+    assert.ok(act(s, "sell", 6));
     assert.equal(s.feasts[0], 0);
   }
 });
@@ -410,20 +411,20 @@ for (const overlap of ["both", "caster", "target"]) {
   test(`Mire Hag swamp keeps the longest expiry on ${overlap} tiles in either rank order`, () => {
     for (const first of [1, 0]) {
       const s = fight(4, [[3, 0, first], [3, 1, 1 - first], [0, 2]]), a = s.army;
-      // Casters share cell 33 unless split across 33/34. Their nearest targets
-      // share cell 27 unless split across 26/28. Put the Wisp on a shared tile.
+      // Casters share cell 22 unless split across 22/23. Their nearest targets
+      // share cell 17 unless split across 16/18. Put the Wisp on a shared tile.
       a.pace.fill(0);
-      a.x[0] = 0.25;
-      a.x[1] = overlap === "target" ? 1.5 : 0.75;
-      a.x[3] = overlap === "caster" ? -0.5 : 0.5;
-      a.x[4] = 1.5;
+      a.x[0] = 0;
+      a.x[1] = overlap === "target" ? 1.2 : 0.4;
+      a.x[3] = overlap === "caster" ? -0.8 : 0.2;
+      a.x[4] = 1.2;
       a.hp.fill(0, overlap === "caster" ? 5 : 4);
-      a.x[2] = 0.5;
+      a.x[2] = 0;
       a.z[2] = overlap === "target" ? -0.6 : 0;
       a.cd[2] = 100;
       tick(s);
       const left = first ? 121 : 81, right = first ? 81 : 121;
-      const expiry = [s.swamp[33], s.swamp[34], s.swamp[26], s.swamp[27], s.swamp[28]];
+      const expiry = [s.swamp[22], s.swamp[23], s.swamp[16], s.swamp[17], s.swamp[18]];
       a.cd.fill(500);
       for (const [turn, damage] of [[81, 18.75], [120, 18.75], [121, 15]]) {
         ticks(s, turn - s.age - 1);
@@ -794,7 +795,7 @@ test("new hatchlings also web on basic strikes, without an unbounded army", () =
   tick(s);
   assert.ok(a.web[4] || a.web[5]);
   // Build before the placement lock; the packed wave must start on its own.
-  const mass = board(3, Array.from({length:60},(_, i) => [0, i, 1]), [], 20);
+  const mass = board(3, Array.from({length:40},(_, i) => [0, i, 1]), [], 20);
   mass.wave = 21;
   court.payout(mass);
   mass.queued.fill(65535);
@@ -807,7 +808,7 @@ test("new hatchlings also web on basic strikes, without an unbounded army", () =
   for (let n = 0; n < 120 && mass.phase === "battle"; n++) tick(mass);
   assert.equal(mass.count, court.limit);
   assert.equal(mass.kills, original);
-  assert.equal(mass.bounty, 24*6);
+  assert.equal(mass.bounty, 19*6);
   assert.equal(mass.births.length, 0);
   assert.ok(Object.values(cols).every(col => col.every(Number.isFinite)));
 });

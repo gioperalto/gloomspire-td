@@ -2,6 +2,7 @@
 export const profileSchema = {
   xp: "u32", xpFraction: "u32", prestige: "u8", chosenClass: "u8", custom: "u32",
   runId: "u32", runMode: "u8",
+  mineNonce: "u32", minePaid: "u32", mineStart: "u32",
 };
 
 // Each bracket costs 1.5× the previous one, starting with one 20-wave clear.
@@ -157,8 +158,39 @@ export function settle(p, player, ticket, result) {
   const amount = payout(ticket.mode, result);
   if (amount === null) return 0;
   p.runMode = 0;
+  return addXP(p, amount);
+}
+
+function addXP(p, amount) {
   const before = units(p), after = Math.min(maxXP * precision, before + amount);
   p.xp = Math.floor(after / precision);
   p.xpFraction = after % precision;
   return (after - before) / precision;
+}
+
+// Keep the four existing save codes stable. A shift uses a deposit watermark,
+// not a wave count. Only the owner observes a verified mine seat and credits it.
+export const shiftMode = 5;
+export function startShift(p, player, nonce) {
+  const last = p.runId ?? 0;
+  if (!player || !uint(nonce) || !nonce || p.runMode || !uint(last) || last === 0xffffffff) return null;
+  p.runId = last + 1;
+  p.runMode = shiftMode;
+  p.mineNonce = nonce;
+  p.minePaid = 0;
+  p.mineStart = units(p);
+  return { player, id: p.runId, nonce };
+}
+
+export function creditShift(p, player, t, total, finished = false) {
+  if (!player || !t || t.player !== player || !t.id || t.id !== p.runId || p.runMode !== shiftMode ||
+      !t.nonce || t.nonce !== p.mineNonce || !uint(total) || !uint(p.minePaid) || total < p.minePaid) return 0;
+  const delta = total - p.minePaid;
+  p.minePaid = total;
+  if (finished) p.runMode = 0;
+  return addXP(p, delta * precision);
+}
+
+export function shiftEarned(p) {
+  return Math.max(0, units(p) - p.mineStart) / precision;
 }

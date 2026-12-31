@@ -1,3 +1,8 @@
+import * as shifts from "../mineClient.js";
+import * as rules from "../mineRules.js";
+import * as foreman from "../foreman.js";
+import { schema as shaftFields } from "../shaft.js";
+import { tileX, tileZ } from "../board.js";
 import * as profiles from "../progression.js";
 import * as accrual from "../accrual.js";
 import { packChoice, readChoice } from "../duelist.js";
@@ -7,7 +12,7 @@ import { schema as mailbox, contact, issue } from "../duelist.js";
 import { schema, referee, seat } from "../arena.js";
 import * as arena from "../arena.js";
 import { connectView, command } from "../duelView.js";
-import { act, costs, create, supply, tick } from "../court.js";
+import { act, costs, create, expansion, supply, tick } from "../court.js";
 import { focus, pick, view } from "../view.js";
 import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
@@ -71,10 +76,11 @@ function table(a, t, live = { name: "first", arena: a, peers: [t] }) {
   let action, frame;
   const dolls = new Float32Array(272*16);
   const step = runInNewContext(source.replace(/^import .*$/gm, "").replace("export function step", "function step") + "\nstep", {
-    create, act, tick, view, pick, focus, connectView, command, profiles, readChoice, packChoice, accrual,
+    create, act, tick, view, pick, focus, tileX, tileZ, connectView, command, profiles, readChoice, packChoice, accrual, shifts, mineRules:live.rules,
     spawn: data => data, on() {}, buffers: { dolls },
     canvas: { width: 720, height: 720 }, room: live, me: t.player,
-    having: key => key === "arena" ? [{ arena: live.arena }] : live.peers,
+    having: key => key === "arena" ? [{ arena: live.arena }] : key === "foreman" ? [{foreman:live.hall}] :
+      key === "shaft" ? (live.shafts || []).map(shaft=>({shaft})) : live.peers,
     hud(s, ui) {
       frame = { s, ...ui, dolls };
       return typeof action === "object" ? action : action ? { action } : null;
@@ -347,8 +353,7 @@ test("missing writer freezes, impostor cannot take seat, rejoin drops pending in
 
 for (const size of [2, 4]) test(`${size} from normal purchases through Overdrive and Heart loss`, () => {
   const r = running(size), {a, peers} = r;
-  const plan = [[2,2],[0,3],[1,9],[0,8],[3,20],[3,21],[4,7],[3,22],[3,19],[2,4],
-    [5,30],[3,26],[3,27],[4,10],[5,34],[3,25],[3,28],[3,24],[3,29],[3,32],[3,33],[3,38],[3,39]];
+  const plan = [[2,2], [0,3], [1,8], [0,7], [3,17], [3,18], [4,6], [3,16], [3,19], [2,1], [5,25], [3,22], [3,23], [5,28]];
   const cache = {};
   function all(key, arg, cell) {
     for (const t of peers) assert.ok(issue(t, a, key, arg, cell));
@@ -363,17 +368,17 @@ for (const size of [2, 4]) test(`${size} from normal purchases through Overdrive
     play(r, w > 20 ? 30 : 300);
     if (w > 20) {
       const before = structuredClone(lane().grid);
-      assert.ok(issue(peers[0], a, "summon", 0, 59));
+      assert.ok(issue(peers[0], a, "summon", 0, 39));
       play(r, 1);
       assert.equal(a.rejected & 1, 1);
       assert.deepEqual(lane().grid, before);
     }
     if (w === 6) all("hire");
-    if (lane().used >= lane().cap - 10 && lane().cap < 100) all("expand");
+    if (lane().used >= lane().cap - 6 && lane().cap < 60 && lane().gold >= expansion(lane())) all("expand");
     if (w % 2 && lane().gold >= 20) all("curse", 0);
     while (w <= 20 && plan.length && costs[plan[0][0]] <= lane().essence && supply[plan[0][0]] + lane().used <= lane().cap)
       all("summon", ...plan.shift());
-    if (!plan.length) for (let j = 0; j < 60; j++) {
+    if (!plan.length) for (let j = 0; j < 40; j++) {
       const s = lane();
       if (s.grid[j] === j + 1 && !s.up[j] && costs[s.tier[j]] <= s.essence) all("evolve", j);
     }
@@ -417,7 +422,7 @@ test('camera only kicks for the active viewed battle, never under reduced motion
     const lane=Object.assign(create('pvp'),{phase:'battle',done,shake});
     const duel={lane,center:center && {...lane,...center},screen:'play',a:{fraction:0}};
     const step=runInNewContext(source.replace(/^import .*$/gm,'').replace('export function step','function step')+'\n()=>{step(.05);return cameraRig.at[3]}',{
-      create,view,focus,connectView:()=>duel,spawn:data=>data,on(){},buffers:{dolls:new Float32Array(272*16)},
+      create,view,focus,tileX,tileZ,connectView:()=>duel,spawn:data=>data,on(){},buffers:{dolls:new Float32Array(272*16)},
       canvas:{width:390,height:844},room:{name:'test'},me:{reduceMotion},having:()=>[],hud(){}
     });
     return Array.from({length:106},step);
@@ -907,4 +912,189 @@ for(const size of [2,4]) test(`${size} seats: actual table pays only the owner's
   advance("ready");advance();assert.equal(a.phase,1);
   advance("leave");advance();assert.equal(profiles.experience(t.duelist),xp);
   assert.equal(t.duelist.runMode,0);
+});
+
+for (const custom of [false,true]) test(`Ready detour before first build: ${custom?'Custom':'Lycan'} earns both payments`,()=>{
+  const p={...record(mailbox),prestige:2}, t={player:1,duelist:p};
+  const choice=custom?packChoice(8,[1,2,0,6,1,2]):1;
+  const {a,ready,advance,finish,live,frame,reload}=duelPair(t,1234,choice);
+  ready();
+  assert.equal(p.runId,0);
+  live.name='second';live.arena={...record(schema),code:1235};
+  frame({action:'1v1',arg:2});frame('leave');
+  assert.equal(p.chosenClass,2);
+  live.name='first';live.arena=a;
+  if(custom)reload();
+  for(const id of [1,2]){
+    if(id===2)ready();
+    assert.equal(advance('hire').duel.lane.builder,choice&15);
+    assert.deepEqual([p.runId,p.receiptChoice,p.chosenClass],[id,choice,choice&15]);
+    finish();assert.equal(p.xp,50*id);
+  }
+});
+
+test('Cancel survives an unrelated arena observation and a stale result with a copied profile',()=>{
+  const {a,rival,frame,t,p,step,live}=afterClear();
+  const copy=structuredClone(t);
+  live.peers=[];live.arena=undefined;
+  assert.equal(frame('leave').connecting,2);
+  contact(rival.duelist,a,0);step();
+  assert.equal(a.phase,3);
+  live.name='second';live.arena={...a,code:1235};live.peers=[copy]; frame();
+  live.name='first';live.arena=a;frame();frame();
+  assert.equal(copy.duelist.xp,0);
+  live.peers=[t];frame();frame();
+  assert.deepEqual([p.xp,p.runMode,p.want],[0,0,0]);
+});
+
+for(const id of [1,8])test(`lost owner: Connecting retains builder ${id}`,()=>{
+  const t={player:1,duelist:{...record(mailbox),prestige:2}};
+  const {live,ready,frame}=duelPair(t,1234,packChoice(id,[1,2,0,6,1,2]));
+  ready();frame();live.peers=[];
+  const ui=frame();assert.equal(ui.connecting,2);assert.equal(ui.connectingClass,id);
+});
+
+test('2v2 mid-combat host handoff freezes all four lanes and resumes identically',()=>{
+  const r=running(4),{a,peers,writer}=r;
+  for(const t of peers)assert.ok(issue(t,a,'summon',0,1));
+  play(r,455);assert.equal(a.phase,2);
+  const snapshot=structuredClone(a), game=structuredClone(writer.game), next={};
+  for(let j=0;j<50;j++){
+    for(const peer of peers.slice(1))contact(peer.duelist,a,4);
+    referee(a,peers.slice(1),.05,24+j*.05,next);
+  }
+  assert.equal(a.missing,1);assert.equal(a.age,snapshot.age);
+  for(const peer of peers)contact(peer.duelist,a,4);
+  referee(a,peers,.05,26.5,next);
+  assert.equal(a.missing,0);assert.equal(a.age,snapshot.age+1);
+  const baseline={game,version:snapshot.version,code:snapshot.code};
+  referee(snapshot,peers,.05,26.5,baseline);
+  assert.deepEqual(next.game,baseline.game);
+});
+
+test('fresh table after native-width profile round trip preserves XP and never replays a settled result',()=>{
+  const {a,rival,t,p,step,frame}=afterClear();
+  p.xpFraction=750000;
+  contact(rival.duelist,a,0);step();frame();
+  assert.equal(profiles.experience(p),10.75);
+  const rebuilt=record(mailbox);
+  for(const [k,type] of Object.entries(mailbox))rebuilt[k]=new (type==='u8'?Uint8Array:Uint32Array)([p[k]])[0];
+  const fresh=table(a,{player:t.player,duelist:rebuilt});
+  fresh();fresh();assert.equal(profiles.experience(rebuilt),10.75);
+  assert.equal(rebuilt.runMode,0);
+});
+
+test('late 2v2 view and replacement referee catch up in bounded batches, never exposing a partial lane',()=>{
+  const r=running(4),{a,peers,writer}=r;
+  for(const t of peers)assert.ok(issue(t,a,'summon',0,1));
+  play(r,455);const published=a.age;
+  const c={}, fresh={};
+  let d=connectView(c,peers[0],a,'first');
+  assert.equal(d.screen,'sync');assert.ok(!d.lane&&!d.writable);
+  assert.equal(c.cache.game.age,6);
+  let steps=0;
+  while(d.screen==='sync'&&steps++<100)d=connectView(c,peers[0],a,'first');
+  assert.equal(d.screen,'play');assert.deepEqual(c.cache.game,writer.game);
+  for(let i=1;i*6<published;i++){
+    referee(a,peers,.05,(a.beat-1)/2,fresh,6);
+    assert.equal(a.age,published);assert.equal(fresh.game.age,i*6);
+  }
+  referee(a,peers,0,(a.beat-1)/2,fresh,6);
+  assert.deepEqual(fresh.game,writer.game);
+});
+
+function mineTable() {
+  const t={player:1,duelist:record(mailbox),pickaxe:{}}, hall={...record(foreman.schema),code:31,beat:1};
+  const live={name:'town',arena:record(schema),peers:[t],hall,shafts:[],rules};
+  const step=table(live.arena,t,live);
+  const advance=()=>foreman.advance(hall,live.shafts,live.peers,.1,()=>0,()=>record(shaftFields));
+  step('goblin');advance();
+  return {t,hall,live,step,advance};
+}
+
+function unobservedDeposit() {
+  const w=mineTable();
+  for(const arg of [2,2,4,9]) {
+    w.step({action:'mine',arg});
+    for(let i=0;i<4;i++)w.advance();
+  }
+  assert.equal(rules.readMine(w.live.shafts[0].words).miners[0].bank,4);
+  assert.equal(w.t.duelist.xp,0);
+  return w;
+}
+
+test('a room detour cannot rebind an unobserved Goblin deposit to a copied profile',()=>{
+  const {t,hall,live,step}=unobservedDeposit(), copy=structuredClone(t);
+  live.peers=[copy];step();assert.equal(copy.duelist.xp,0);
+  live.name='other';live.hall={code:37,beat:1};step();
+  live.name='town';live.hall=hall;step();step();
+  live.peers=[t];live.name='other';live.hall={code:37,beat:2};step();
+  live.name='town';live.hall=hall;step();step();
+  assert.deepEqual([copy.duelist.xp,t.duelist.xp],[0,2]);
+});
+
+test('Home during a missing shaft reconciles the accepted deposit before closing',()=>{
+  const {t,live,step}=unobservedDeposit(), shafts=live.shafts;
+  live.shafts=[];
+  assert.ok(step({action:'mine',arg:20}).mine.loading);
+  assert.equal(t.duelist.runMode,5);
+  live.shafts=shafts;
+  step();assert.ok(!step().mine);
+  assert.deepEqual([t.duelist.xp,t.duelist.runMode],[2,0]);
+});
+
+test('Home exits a permanently missing assigned shaft after a bounded wait',()=>{
+  const {t,live,step,hall}=unobservedDeposit();
+  step();live.shafts=[];step({action:'mine',arg:20});
+  assert.equal(t.duelist.runMode,5);
+  for(let i=0;i<160;i++){hall.beat++;step();}
+  assert.ok(!step().mine);
+  assert.deepEqual([t.duelist.xp,t.duelist.runMode],[2,0]);
+});
+
+test('Help and Quit block held keys, unacknowledged steps and queued actions, not confirmation',()=>{
+  const {t,step,advance}=mineTable();
+  const blocked={action:'mine',arg:0,blocked:true};
+  const start=step().mine.g.miners[0].pos;
+  t.mineKeys={east:{held:true}};
+  step();step({action:'mine',arg:10}); // queued behind the unacknowledged step
+  for(let i=0;i<6;i++){step(blocked);advance();}
+  const p=step(blocked).mine.g.miners[0];
+  assert.deepEqual([p.pos,p.phase,t.pickaxe.walk],[start,0,0]);
+  step();advance();
+  assert.equal(step(blocked).mine.g.miners[0].pos,start+1);
+  step({...blocked,arg:15});advance();
+  assert.equal(step().mine.g.miners[0].phase,6);
+});
+
+test('Goblin key requests an immediate shift, no class vote or tower clock, then Home works', () => {
+  const a=record(schema), t={player:1,duelist:record(mailbox),pickaxe:{}}, hall={code:31,beat:4};
+  const live={name:'town',arena:a,peers:[t],hall,shafts:[]};
+  const step=table(a,t,live);
+  step('goblin');
+  assert.equal(t.duelist.runMode,5);
+  assert.equal(t.duelist.want,0);
+  assert.equal(t.pickaxe.hall,hall.code);
+  assert.equal(t.duelist.runId,1);
+  const screen=step();
+  assert.equal(screen.started,false);
+  assert.ok(screen.mine.loading);
+  step({action:'mine',arg:20});
+  assert.equal(t.duelist.runMode,0);
+  assert.ok(!step().mine);
+  step('solo');
+  assert.equal(step().s.mode,'solo');
+  assert.equal(t.duelist.runId,2);
+});
+
+test('a cold home screen can enter Goblin Mode after an interrupted local court, without paying it',()=>{
+  const a=record(schema), t={player:1,duelist:record(mailbox),pickaxe:{}}, hall={code:31,beat:4};
+  const live={name:'town',arena:a,peers:[t],hall,shafts:[]};
+  assert.ok(profiles.beginRun(t.duelist,1,'solo'));
+  const step=table(a,t,live);
+  step('goblin');assert.equal(t.duelist.runMode,5);
+  assert.equal(t.duelist.runId,2);assert.equal(t.duelist.xp,0);
+  live.hall={code:37,beat:1};live.name='other';
+  assert.ok(step().mine.interrupted);
+  step({action:'mine',arg:20});assert.equal(t.duelist.runMode,0);
 });

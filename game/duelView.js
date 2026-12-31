@@ -1,5 +1,5 @@
 import { battle, build, contact, issue, lobby, readChoice, result, seat } from "./duelist.js";
-import { follow } from "./replay.js";
+import { follow, catchUpBudget } from "./replay.js";
 import { liveReceipt } from "./accrual.js";
 import { choose } from "./progression.js";
 
@@ -54,12 +54,13 @@ export function connectView(c, t, a, roomName) {
     c.modal = "";
     c.turn = a.turn;
   }
-  const game = seated && active ? follow(a, c.cache) : null;
+  const game = seated && active ? follow(a, c.cache, catchUpBudget) : null;
+  const syncing = seated && active && !game;
   const watch = c.watch;
   const lane = game && game.lanes[watch];
   const center = game && game.centers[watch & 1];
   const screen = !seated ? "wait" : a.phase === result ? "result" : a.phase === lobby ? "lobby"
-    : c.modal || (a.missing ? "pause" : "play");
+    : c.modal || (a.missing ? "pause" : syncing ? "sync" : "play");
   const outcome = a.winner === 2 ? "Draw" : a.winner === (mine & 1) ? "Victory" : "Defeat";
   const pending = seated && t.duelist.turn === a.turn && t.duelist.seq !== a.ack[mine];
   const failed = seated && !pending && !!(a.rejected & (1 << mine));

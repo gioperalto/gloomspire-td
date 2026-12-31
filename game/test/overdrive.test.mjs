@@ -1,3 +1,4 @@
+import { columns, tileX, tileZ } from "../board.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { act, create, payout, tick, waves, rates, names, evolved } from "../court.js";
@@ -16,7 +17,7 @@ for (const mode of ["solo", "reflex", "pvp"]) test(`${mode}: Overdrive vacant ta
   let s, tile;
   const table = runInNewContext(source.replace(/^import .*$/gm, "").replace("export function step", "function step") +
     "\n({step, surface, floor, get selected() { return selected; }})", {
-    create, act, tick, view, pick, profiles, accrual, pointer,
+    create, act, tick, view, pick, tileX, tileZ, profiles, accrual, pointer,
     spawn: data => data, on() {}, buffers: { dolls: new Float32Array(272*16) },
     canvas: { width: 390, height: 844 }, room: { name: "test" }, me: self.player,
     having: key => key === "duelist" ? [self] : [], connectView: () => duel,
@@ -36,14 +37,14 @@ for (const mode of ["solo", "reflex", "pvp"]) test(`${mode}: Overdrive vacant ta
     return [selected, chosen, tile]; // HUD consumes the selection on the next frame.
   }
   s.wave = 20;
-  assert.ok(act(s, "summon", 0, 32));
-  assert.deepEqual(tap(20), [33, 34, 33]);
-  assert.deepEqual(tap(20), [-1, 0, -1]);
+  assert.ok(act(s, "summon", 0, 21));
+  assert.deepEqual(tap(0), [22, 23, 22]);
+  assert.deepEqual(tap(0), [-1, 0, -1]);
   payout(s);
-  assert.deepEqual(tap(20), [-1, 0, -1]);
-  assert.deepEqual(tap(-20), [32, 33, 32]);
+  assert.deepEqual(tap(0), [-1, 0, -1]);
+  assert.deepEqual(tap(-46), [21, 22, 21]);
   assert.ok((duel ? dock : options)(s, tile, false).some(r => r.action === "evolve" && r.enabled));
-  assert.deepEqual(tap(20), [-1, 0, -1]);
+  assert.deepEqual(tap(0), [-1, 0, -1]);
 });
 
 for (const mode of ["solo", "reflex"]) test(`${mode}: wave 20 is the final placement and manual start`, () => {
@@ -99,7 +100,7 @@ test("Overdrive replaces placement hints, hides Ready and shows the automatic co
     canvas: { safeArea: [0, 0, 390, 844] }, clearWidth: a => a[2],
     fit: () => ({ put(b) { b.style = "visible"; } }),
     box() { const b = { press: {} }; nodes.push(b); return b; },
-    options, waves, rates, names, evolved,
+    columns, options, waves, rates, names, evolved,
   });
   const s = create();
   s.wave = 20;
@@ -108,6 +109,7 @@ test("Overdrive replaces placement hints, hides Ready and shows the automatic co
     assert.ok(!draw(s, { started: true, tile }));
     return nodes.filter(b => b.style === "visible").map(b => b.text).join("\n");
   };
+  assert.match(frame(39), /Row 8.*9 supply free/);
   assert.match(frame(-1), /Ready/);
   const ready = nodes.find(b => b.text.startsWith("Ready"));
   payout(s);

@@ -35,7 +35,7 @@ export function panel(d, { line, btn, w, h }) {
   if (screen === "connecting") {
     const card = Math.min(width, 356);
     line("duelPanel", "", cx, cy, card, 240 * unit, 1, plate + "border:1px solid #986c45;box-shadow:0 8px 36px #08030ace;");
-    line("duelTitle", mode + "   ◆   " + (d.courtName || "Vampire Court"), cx, cy - 77 * unit, card, 30, 12, "color:#f0ca83;letter-spacing:1.5px;");
+    line("duelTitle", mode + (d.courtName ? "   ◆   " + d.courtName : ""), cx, cy - 77 * unit, card, 30, 12, "color:#f0ca83;letter-spacing:1.5px;");
     line("duelInfo", "Connecting to arena…", cx, cy - 19 * unit, card, 42, Math.min(24,card/13), "font-family:Georgia,serif;");
     return btn("duel_leave", "Cancel", cx, cy + 62 * unit, card - 48) ? { action: "leave" } : null;
   }
@@ -45,6 +45,10 @@ export function panel(d, { line, btn, w, h }) {
   if (screen === "wait") {
     info = a.size && a.size !== size ? "Another mode is using this room."
       : full ? "Court full. Waiting for a seat…" : "Joining the court…";
+  } else if (screen === "sync") {
+    title = mode + "  ·  Wave " + a.wave;
+    info = "Catching up to the battle…";
+    buttons = [["Leave", "confirm"]];
   } else if (screen === "pause") {
     title = "Match paused";
     const i = tags.findIndex((_, n) => a.missing & (1 << n));

@@ -140,10 +140,11 @@ function mixed() {
   buy(1, "summon", 2, 5);
   buy(1, "curse", 3);
   buy(2, "expand");
-  buy(2, "summon", 5, 38);
-  buy(2, "summon", 0, 50); // both graft donor and feast
-  buy(2, "summon", 4, 53);
-  buy(2, "summon", 1, 59);
+  buy(2, "expand");
+  buy(2, "summon", 5, 22);
+  buy(2, "summon", 0, 32); // both graft donor and feast
+  buy(2, "summon", 4, 34);
+  buy(2, "summon", 1, 39);
   buy(3, "summon", 2, 2);
   return r;
 }
@@ -155,9 +156,9 @@ test("mixed 2v2 pre-deploy checkpoint replays Tide and a single graft/feast thro
   until(r, () => a.phase === battle);
   const [, deep, lab] = cold().lanes;
   assert.ok(deep.army.power[0] > 35);
-  assert.deepEqual([lab.graftHp[38], lab.graftPower[53], lab.feasts[38], lab.used, lab.grid[50]], [11, 2, 1, 18, 0]);
-  assert.equal(a.tiles[2 * 60 + 50], 51);
-  assert.equal(a.feasts[2 * 60 + 38], 0);
+  assert.deepEqual([lab.graftHp[22], lab.graftPower[34], lab.feasts[22], lab.used, lab.grid[32]], [11, 2, 1, 18, 0]);
+  assert.equal(a.tiles[2 * 40 + 32], 33);
+  assert.equal(a.feasts[2 * 40 + 22], 0);
   until(r, () => writer.game.centers[0]);
   const g = cold(), center = g.centers[0];
   assert.ok(center.allies > 0 && center.allies < center.count);
@@ -165,24 +166,24 @@ test("mixed 2v2 pre-deploy checkpoint replays Tide and a single graft/feast thro
   assert.equal(center.army.faction[0], 5);
   writer.game = null;
   step();
-  assert.equal(cold().lanes[2].feasts[38], 1);
+  assert.equal(cold().lanes[2].feasts[22], 1);
 });
 
 test("next build and deploy keep freed supply, consumed cells and full-width permanent gains", () => {
   const r = mixed(), { a, cold, writer } = r;
   const lab = writer.game.lanes[2];
-  lab.graftHp[38] = lab.graftPower[53] = lab.feasts[38] = 70000;
+  lab.graftHp[22] = lab.graftPower[34] = lab.feasts[22] = 70000;
   checkpoint(a, writer.game, writer);
   until(r, () => a.wave === 2);
   assert.equal(a.phase, build);
   const fresh = follow(structuredClone(a), {}).lanes[2];
-  assert.deepEqual([fresh.graftHp[38], fresh.graftPower[53], fresh.feasts[38], fresh.used, fresh.grid[50]],
+  assert.deepEqual([fresh.graftHp[22], fresh.graftPower[34], fresh.feasts[22], fresh.used, fresh.grid[32]],
     [70011, 70002, 70001, 18, 0]);
   assert.equal(cold().lanes[1].curseSpent, 120);
   writer.game = null;
   until(r, () => a.phase === battle);
   const next = cold().lanes[2];
-  assert.deepEqual([next.graftHp[38], next.graftPower[53], next.feasts[38], next.used, next.grid[50]],
+  assert.deepEqual([next.graftHp[22], next.graftPower[34], next.feasts[22], next.used, next.grid[32]],
     [70011, 70004, 70001, 18, 0]);
 });
 
@@ -193,13 +194,13 @@ test("mixed Overdrive: sale, locked placement and migration preserve the exact 1
   g.age = a.age = 0;
   for (const s of g.lanes) { s.wave = 21; s.left = 100; }
   checkpoint(a, g, writer);
-  assert.ok(issue(peers[2], a, "sell", 45)); // non-anchor of the Lab apex
+  assert.ok(issue(peers[2], a, "sell", 28)); // non-anchor of the Lab apex
   assert.ok(issue(peers[3], a, "summon", 0, 3));
   step();
   assert.equal(a.rejected, 8);
   const sold = cold().lanes[2];
   assert.equal(sold.used, 9);
-  for (const i of [38, 39, 44, 45]) assert.equal(sold.grid[i], 0);
+  for (const i of [22, 23, 27, 28]) assert.equal(sold.grid[i], 0);
   for (let n = 1; n < 99; n++) step();
   assert.equal(cold().lanes[2].left, 1);
   writer.game = null;
@@ -208,7 +209,7 @@ test("mixed Overdrive: sale, locked placement and migration preserve the exact 1
   const [, deep, lab, draft] = cold().lanes;
   assert.equal(deep.army.kind[deep.allies], 26);
   assert.ok(deep.army.power[0] > 35);
-  assert.deepEqual([lab.used, lab.grid[50], lab.feasts[38], lab.graftPower[53]], [9, 51, 0, 2]);
+  assert.deepEqual([lab.used, lab.grid[32], lab.feasts[22], lab.graftPower[34]], [9, 33, 0, 2]);
   assert.deepEqual([draft.army.faction[0], draft.army.source[0]], [8, 2]);
 });
 
@@ -343,4 +344,16 @@ test("a full u32 match sequence cannot reuse a (code, matchId) during rematch", 
   ready();
   assert.deepEqual([a.phase, a.code, a.matchId, a.cleared, a.ready, a.rejected],
     [result, code, 0xffffffff, cleared, 0, 3]);
+});
+test('compact lane checkpoints use 40 independent slots per seat, including the final corner', () => {
+  const { a, writer, cold } = mixed();
+  for (const field of ['tiles','graftHp','graftPower','feasts']) assert.equal(a[field].length,160);
+  for (const [i,lane] of writer.game.lanes.entries()) lane.graftHp[39]=40000+i;
+  checkpoint(a,writer.game,writer);
+  const lanes=cold().lanes;
+  for (let i=0;i<4;i++) {
+    assert.equal(a.graftHp[40*i+39],40000+i);
+    assert.equal(lanes[i].graftHp[39],40000+i);
+    assert.deepEqual(lanes[i].grid,writer.game.lanes[i].grid);
+  }
 });

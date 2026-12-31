@@ -1,6 +1,6 @@
 # Gloomspire TD
 
-A gothic auto-battler for Spawn. Build a monster court on a six-by-ten courtyard, hire goblin miners, and defend the Elder Heart against a human crusade. In Reflex mode, curses come back to fight you.
+A gothic auto-battler for Spawn. Build a monster court on a 5×8 courtyard and defend the Elder Heart in Solo, 1v1 or 2v2. In Goblin Mode, mine underground and bank treasure for account XP. Another miner might cross your path. Only what’s still in your sack can be stolen.
 
 ## Development
 

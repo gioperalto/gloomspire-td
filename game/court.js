@@ -1,3 +1,4 @@
+import { cells, columns, fits, footprint, pitch } from "./board.js";
 import { hatch, summon, brood, harvest } from "./reinforcements.js";
 import { builders } from "./roster.js";
 import { deployUnit, distance, strike, rally, dive, graft, feast } from "./regiments.js";
@@ -6,6 +7,21 @@ import { deployUnit, distance, strike, rally, dive, graft, feast } from "./regim
 export const hires = [60, 80, 105, 135, 170, 210, 260, 320, 400];
 export const speeds = [140, 300, 550, 900],
   rates = [10, 14, 19, 26, 36];
+
+export const initialSupply = 10, maxSupply = 60;
+// Tighten the opening only: the first purchase still reaches 18.
+export function supplyStep(s) {
+  return s.expansions === 0 ? 8 : 6;
+}
+
+export function summonBlock(s, tier, cell) {
+  if (s.phase !== "build" || s.wave > 20 || !valid(tier, 6)) return "Placement closed";
+  if (!fits(cell, tier) || footprint(cell, tier).some(i => s.grid[i]))
+    return tier === 5 ? "T6 needs 2×2 empty tiles" : "Choose an empty tile";
+  if (s.used + supply[tier] > s.cap) return "Not enough supply";
+  if (s.essence < s.costs[tier]) return "Not enough Essence";
+  return "";
+}
 
 export function buildTicks(wave) {
   return (wave > 20 ? 5 : 20) * 20;
@@ -44,20 +60,20 @@ export function create(mode = "solo", builder = 0, picks = []) {
     gold: 0,
     minted: 0,
     curseSpent: 0,
-    graftHp: new Uint32Array(60),
-    graftPower: new Uint32Array(60),
-    feasts: new Uint32Array(60),
-    swamp: new Uint32Array(60),
+    graftHp: new Uint32Array(cells),
+    graftPower: new Uint32Array(cells),
+    feasts: new Uint32Array(cells),
+    swamp: new Uint32Array(cells),
     income: 15,
     miners: 1,
     speed: 1,
-    cap: 15,
+    cap: initialSupply,
     used: 0,
     expansions: 0,
     queued: new Uint16Array(6),
-    grid: new Int16Array(60),
-    tier: new Uint8Array(60),
-    up: new Uint8Array(60),
+    grid: new Int16Array(cells),
+    tier: new Uint8Array(cells),
+    up: new Uint8Array(cells),
   };
 }
 export function act(s, key, arg, cell) {
@@ -67,10 +83,10 @@ export function act(s, key, arg, cell) {
     deploy(s);
     return true;
   }
-  if (key === "expand" && s.expansions < 8 && s.gold >= expansion(s)) {
+  if (key === "expand" && s.cap < maxSupply && s.gold >= expansion(s)) {
     spend(s, expansion(s));
+    s.cap += supplyStep(s);
     s.expansions++;
-    s.cap = s.expansions === 8 ? 100 : s.cap + 10;
     return true;
   }
   if (key === "curse" && valid(arg, 6) && s.gold >= prices[arg] && s.queued[arg] < 65535) {
@@ -100,19 +116,15 @@ export function act(s, key, arg, cell) {
     s.miners++;
     return true;
   }
-  if (key === "summon" && valid(arg, 6) && valid(cell, 60)) {
-    if (arg === 5 && (cell % 6 === 5 || cell >= 54)) return false;
-    if (s.used + supply[arg] > s.cap || s.essence < s.costs[arg]) return false;
-    const cells = footprint(cell, arg);
-    if (cells.some((i) => s.grid[i])) return false;
-    for (const i of cells) s.grid[i] = cell + 1;
+  if (key === "summon" && !summonBlock(s, arg, cell)) {
+    for (const i of footprint(cell, arg)) s.grid[i] = cell + 1;
     s.tier[cell] = arg;
     s.up[cell] = 0;
     s.used += supply[arg];
     s.essence -= s.costs[arg];
     return true;
   }
-  if (valid(arg, 60) && s.grid[arg]) {
+  if (valid(arg, cells) && s.grid[arg]) {
     const i = s.grid[arg] - 1,
       t = s.tier[i];
     if (key === "sell") {
@@ -145,9 +157,6 @@ export const supply = [1, 2, 3, 4, 6, 10];
 export function refund(s, i) {
   return Math.floor(s.costs[s.tier[i]] * (1 + s.up[i]) * 0.75);
 }
-function footprint(i, t) {
-  return t === 5 ? [i, i + 1, i + 6, i + 7] : [i];
-}
 function valid(i, len) {
   return Number.isInteger(i) && i >= 0 && i < len;
 }
@@ -171,27 +180,27 @@ function spend(s, n) {
 }
 
 export const waves = [
-  "Pitchfork Villagers",
+  "Villagers",
   "Torchbearers",
-  "Town Watchmen",
-  "Crossbow Militia",
-  "Witch-Hunter Inquisitor",
+  "Watchmen",
+  "Crossbowmen",
+  "Inquisitor",
   "Footmen",
   "Pikemen",
-  "Field Clerics",
-  "Mounted Scouts",
-  "Templar Paladin Commander",
-  "Siege Battering Rams",
-  "Mortar Teams",
-  "Arcane Battle-Mages",
-  "Monster Slayers",
-  "Grand Archbishop",
-  "Dragon-Slayers",
-  "Runic Golems",
-  "Royal Champions",
-  "Royal Vanguard",
-  "Sainted Sovereign",
-  "Radiant Legion",
+  "Clerics",
+  "Scouts",
+  "Paladin",
+  "Rams",
+  "Mortars",
+  "Battlemages",
+  "Slayers",
+  "Archbishop",
+  "Dragonslayers",
+  "Golems",
+  "Champions",
+  "Vanguard",
+  "Sovereign",
+  "Legion",
 ];
 export const limit = 256;
 function pool(capacity) {
@@ -288,12 +297,12 @@ function human(s, k, scale, boss = 0) {
         : ranged
           ? 0.78
           : 1;
-  const x = boss ? 0 : [0, -1, 1, -2, 2, 0.5][i % 6];
+  const x = boss ? 0 : [0, -1, 1, -2, 2][i % columns] * pitch;
   const j = place(
     s,
     k,
     x,
-    -5.95 - Math.floor(i / 6) * 0.72,
+    -5.95 - Math.floor(i / columns) * 0.72,
     (40 + w * 8 + w * w * 0.68) * bulk * scale,
     (7 + w * 1.38) * (boss ? 2.5 : k === 29 ? 0.6 : 1) * scale,
     k === 27 ? 12 : k === 17 ? 36 : 21,
@@ -313,7 +322,7 @@ export function deploy(s) {
   for (const col of Object.values(a)) col.fill(0);
   if (s.builder === 5) graft(s);
   if (s.picks[5] === 5) feast(s);
-  for (let i = 0; i < 60; i++)
+  for (let i = 0; i < cells; i++)
     if (s.grid[i] === i + 1) deployUnit(s, i, place);
   s.allies = s.count;
   rally(s);
@@ -321,11 +330,15 @@ export function deploy(s) {
     boss = w <= 20 && w % 5 === 0,
     scale = Math.min(1e32, 1.2 ** Math.max(0, w - 20));
   if (boss) human(s, w + 5, 1, 1);
-  const n = boss ? 2 + w / 5 : Math.min(24, w + 2);
+  // Keep the opening and boss escorts intact. After wave 5, skip one
+  // regular reinforcement every three waves; Overdrive scales stats instead.
+  const n = boss ? 2 + w / 5 : Math.min(19, w + 2 - Math.floor(Math.max(0, w - 5) / 3));
   for (let j = 0; j < n; j++) {
     let k = Math.min(w, 21) + 5;
     if (boss) k = w === 5 ? 27 : w === 10 ? 11 : w === 15 ? 28 : 23;
     else if (w >= 6 && w <= 20 && j % 3 === 1) k = w < 10 ? 11 : w < 15 ? 12 : 21;
+    // One double-health golem per trio, so 17 is not harder than 19.
+    if (w === 17) k = j % 3 === 0 ? 22 : 21;
     if (w === 19) k = 21 + (j % 3);
     human(s, k, scale);
   }

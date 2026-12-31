@@ -1,3 +1,4 @@
+import { cellAt } from "./board.js";
 export function view(w, h, top, bottom) {
   const yaw = w < h ? 0.105 : 0.235,
     pitch = w < h ? 1.03 : 0.88;
@@ -12,9 +13,7 @@ export function pick(v, x, y) {
     t = (y - v.cy) / v.scale / Math.sin(v.pitch),
     c = Math.cos(v.yaw),
     s = Math.sin(v.yaw);
-  const col = Math.floor(u * c + t * s + 3),
-    row = Math.floor(t * c - u * s + 5);
-  return col >= 0 && row >= 0 && col < 6 && row < 10 ? row * 6 + col : -1;
+  return cellAt(u * c + t * s, t * c - u * s);
 }
 export function focus(v, w, h, near, far) {
   const travel = Math.max(0, far - near);

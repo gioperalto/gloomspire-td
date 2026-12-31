@@ -11,6 +11,7 @@ export const schema = {
   ...profileSchema,
   ...receiptFields,
   code: "u32", want: "u8", choice: "u32", echo: "u32", turn: "u32", seq: "u32",
+  readyCode: "u32", readyMatch: "u32", readyRun: "u32", readySize: "u8", readySeat: "u8",
   sent: "u32", op: "u8", arg: "u8", cell: "u8", readyChoice: "u32",
 };
 export const slots = ["a1", "b1", "a2", "b2"];
@@ -63,10 +64,19 @@ export function issue(t, a, key, arg = 0, cell = 0) {
   if (i < 0 || op < 0 || p.want !== a.size || p.code !== a.code || a.missing) return false;
   if (key === "ready" ? a.phase !== lobby && a.phase !== result : a.phase !== build) return false;
   if (p.turn === a.turn && p.seq !== a.ack[i]) return false;
-  if (key === "ready") p.readyChoice = p.choice;
+  if (key === "ready") {
+    // The mailbox is reused by every room. Save the vote separately until
+    // we see the first build, even if another menu replaces p.choice.
+    p.readyChoice = p.choice;
+    p.readyCode = (a.ready & (1 << i)) ? 0 : a.code;
+    p.readyMatch = (a.matchId + 1) >>> 0;
+    p.readyRun = (p.runId + 1) >>> 0;
+    p.readySize = a.size;
+    p.readySeat = i + 1;
+  }
   p.op = op;
   p.arg = arg;
-  p.cell = cell;
+  p.cell = cell < 0 ? 0 : cell;
   p.sent = a.beat;
   p.turn = a.turn;
   p.seq = a.ack[i] + 1;
